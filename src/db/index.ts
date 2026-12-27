@@ -226,7 +226,7 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
 
       await sql`
         CREATE OR REPLACE FUNCTION reserve_ticket_inventory(p_tx_id TEXT, p_items JSONB)
-        RETURNS JSONB LANGUAGE plpgsql AS $
+        RETURNS JSONB LANGUAGE plpgsql AS $$
         DECLARE
           item RECORD;
           v_price INTEGER;
@@ -262,12 +262,12 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
           VALUES (p_tx_id, v_result, 'PENDING', now()::text);
           RETURN v_result;
         END;
-        $
+        $$
       `;
 
       await sql`
         CREATE OR REPLACE FUNCTION release_ticket_inventory(p_tx_id TEXT)
-        RETURNS BOOLEAN LANGUAGE plpgsql AS $
+        RETURNS BOOLEAN LANGUAGE plpgsql AS $$
         DECLARE
           reservation RECORD;
           item RECORD;
@@ -290,12 +290,12 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
           UPDATE inventory_reservations SET status = 'RELEASED' WHERE tx_id = p_tx_id;
           RETURN TRUE;
         END;
-        $
+        $$
       `;
 
       await sql`
         CREATE OR REPLACE FUNCTION settle_ticket_inventory(p_tx_id TEXT)
-        RETURNS BOOLEAN LANGUAGE plpgsql AS $
+        RETURNS BOOLEAN LANGUAGE plpgsql AS $$
         DECLARE
           reservation RECORD;
           item RECORD;
@@ -319,7 +319,7 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
           UPDATE inventory_reservations SET status = 'CONFIRMED' WHERE tx_id = p_tx_id;
           RETURN TRUE;
         END;
-        $
+        $$
       `;
 
 
