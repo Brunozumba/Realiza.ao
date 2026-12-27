@@ -1,4 +1,4 @@
-import crypto from './crypto.ts';
+import * as crypto from './crypto.ts';
 import { Buffer } from 'node:buffer';
 import dotenv from 'dotenv';
 import express from 'express';
