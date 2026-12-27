@@ -263,7 +263,7 @@ export interface PlatformCoupon {
 export interface PlatformSettings {
   serviceFeeRate: number;
   mcxEntityCode: string;
-  mcxMode: 'live' | 'sandbox';
+  mcxMode: 'live' | 'sandbox' | 'unavailable';
   maintenanceNotice: string;
 }
 
