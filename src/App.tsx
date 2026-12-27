@@ -173,6 +173,17 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    fetch('/api/campaigns')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { campaigns?: PromoCampaign[] } | null) => {
+        if (active && Array.isArray(data?.campaigns)) setPromoCampaigns(data.campaigns);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     fetch('/api/events')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { events?: TicketEvent[] } | null) => {
@@ -801,6 +812,14 @@ export default function App() {
     setUserToken(token);
     setCurrentUser(user);
     if (hasAdminPanelAccess(user.role)) {
+      fetch('/api/admin/campaigns', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { campaigns?: PromoCampaign[] } | null) => {
+          if (Array.isArray(data?.campaigns)) setPromoCampaigns(data.campaigns);
+        })
+        .catch(() => {});
       fetch('/api/tickets/checkins', {
         headers: { Authorization: `Bearer ${token}` },
       })
@@ -847,6 +866,14 @@ export default function App() {
   }, [userToken, adminToken, activeSection, showToast]);
 
   const handleAdminAuthenticated = (token: string, admin: AuthUser) => {
+    fetch('/api/admin/campaigns', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { campaigns?: PromoCampaign[] } | null) => {
+        if (Array.isArray(data?.campaigns)) setPromoCampaigns(data.campaigns);
+      })
+      .catch(() => {});
     fetch('/api/tickets/checkins', {
       headers: { Authorization: `Bearer ${token}` },
     })
@@ -890,27 +917,68 @@ export default function App() {
     ? events.find((e) => e.id === selectedEventId) || null
     : null;
 
-  const handleCreateCampaign = (campaign: PromoCampaign) => {
-    setPromoCampaigns((prev) => [campaign, ...prev]);
-    showToast(`Campanha "${campaign.title}" publicada nas telas.`);
+  const handleCreateCampaign = async (campaign: PromoCampaign) => {
+    if (!adminToken) {
+      showToast('Inicie sessão como administrador para gerir campanhas.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/admin/campaigns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ campaign }),
+      });
+      const data = (await res.json()) as { campaign?: PromoCampaign; error?: string };
+      if (!res.ok || !data.campaign) throw new Error(data.error || 'Não foi possível guardar a campanha.');
+      setPromoCampaigns((prev) => [data.campaign!, ...prev.filter((item) => item.id !== data.campaign!.id)]);
+      showToast(`Campanha "${data.campaign.title}" guardada na base de dados.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Erro ao criar campanha.');
+    }
   };
 
-  const handleUpdateCampaign = (updated: PromoCampaign) => {
-    setPromoCampaigns((prev) =>
-      prev.map((c) => (c.id === updated.id ? updated : c))
-    );
-    showToast(`Campanha "${updated.title}" actualizada.`);
+  const handleUpdateCampaign = async (updated: PromoCampaign) => {
+    if (!adminToken) {
+      showToast('Inicie sessão como administrador para gerir campanhas.');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/admin/campaigns/${encodeURIComponent(updated.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ campaign: updated }),
+      });
+      const data = (await res.json()) as { campaign?: PromoCampaign; error?: string };
+      if (!res.ok || !data.campaign) throw new Error(data.error || 'Não foi possível actualizar a campanha.');
+      setPromoCampaigns((prev) => prev.map((item) => item.id === updated.id ? data.campaign! : item));
+      showToast(`Campanha "${data.campaign.title}" actualizada.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Erro ao actualizar campanha.');
+    }
   };
 
-  const handleToggleCampaign = (campaignId: string) => {
-    setPromoCampaigns((prev) =>
-      prev.map((c) => (c.id === campaignId ? { ...c, active: !c.active } : c))
-    );
+  const handleToggleCampaign = async (campaignId: string) => {
+    const campaign = promoCampaigns.find((item) => item.id === campaignId);
+    if (campaign) await handleUpdateCampaign({ ...campaign, active: !campaign.active });
   };
 
-  const handleDeleteCampaign = (campaignId: string) => {
-    setPromoCampaigns((prev) => prev.filter((c) => c.id !== campaignId));
-    showToast('Campanha promocional removida.');
+  const handleDeleteCampaign = async (campaignId: string) => {
+    if (!adminToken) {
+      showToast('Inicie sessão como administrador para gerir campanhas.');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/admin/campaigns/${encodeURIComponent(campaignId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Não foi possível remover a campanha.');
+      setPromoCampaigns((prev) => prev.filter((item) => item.id !== campaignId));
+      showToast('Campanha removida da base de dados.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Erro ao remover campanha.');
+    }
   };
 
   const currentPromoScreen: Exclude<PromoTargetScreen, 'all'> | null =
