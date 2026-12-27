@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { StoredLineItem, StoredSignedTicket } from '../db/schema.ts';
 import { isNeonConfigured } from '../db/index.ts';
+import { INITIAL_EVENTS } from '../data/events.ts';
 import {
   createDataStore,
   type CouponRecord,
@@ -1792,6 +1793,7 @@ export function createApiApp(): express.Express {
 
   // Initiate Multicaixa Express (Push App) or Multicaixa Reference payment
   app.post('/api/payments/mcx/initiate', async (req, res) => {
+    let reservedTxId: string | null = null;
     try {
       if (!MCX_FRAME_TOKEN && !MCX_SANDBOX_ENABLED) {
         return res.status(503).json({
@@ -1837,40 +1839,43 @@ export function createApiApp(): express.Express {
         }
         const entry = raw as Record<string, unknown>;
         const quantity = Number(entry.quantity);
-        const unitPriceKz = Number(entry.unitPriceKz);
-        if (
-          !Number.isInteger(quantity) ||
-          quantity < 1 ||
-          quantity > 10 ||
-          !Number.isFinite(unitPriceKz) ||
-          unitPriceKz < 500 ||
-          unitPriceKz > 5_000_000
-        ) {
-          return res.status(400).json({ error: 'Quantidade ou preço de bilhete inválido.' });
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) {
+          return res.status(400).json({ error: 'Quantidade de bilhetes inválida.' });
+        }
+        if (entry.source === 'resale') {
+          return res.status(409).json({
+            error: 'A revenda ainda não está ligada ao inventário seguro do servidor. Este bilhete não pode ser cobrado.',
+          });
         }
 
-        const parsedItem: StoredLineItem = {
-          eventId: sanitizeShortString(entry.eventId, 60),
-          eventTitle: sanitizeShortString(entry.eventTitle, 140),
-          eventDate: sanitizeShortString(entry.eventDate, 80),
-          eventVenue: sanitizeShortString(entry.eventVenue, 120),
-          eventCity: sanitizeShortString(entry.eventCity, 80),
-          tierId: sanitizeShortString(entry.tierId, 60),
-          tierName: sanitizeShortString(entry.tierName, 80),
-          unitPriceKz: Math.round(unitPriceKz),
+        const eventId = sanitizeShortString(entry.eventId, 60);
+        const tierId = sanitizeShortString(entry.tierId, 60);
+        const catalogEvent = INITIAL_EVENTS.find((event) => event.id === eventId);
+        const catalogTier = catalogEvent?.tiers.find((tier) => tier.id === tierId);
+        if (!catalogEvent || !catalogTier) {
+          return res.status(409).json({
+            error: 'Evento ou lote não existe no catálogo validado pelo servidor.',
+          });
+        }
+
+        items.push({
+          eventId: catalogEvent.id,
+          eventTitle: catalogEvent.title,
+          eventDate: catalogEvent.dateLabel,
+          eventVenue: catalogEvent.venue,
+          eventCity: catalogEvent.city,
+          tierId: catalogTier.id,
+          tierName: catalogTier.name,
+          unitPriceKz: catalogTier.priceKz,
           quantity,
-          source: entry.source === 'resale' ? 'resale' : 'official',
-          resaleListingId: sanitizeShortString(entry.resaleListingId, 60) || undefined,
-          sellerName: sanitizeShortString(entry.sellerName, 80) || undefined,
-        };
-
-        if (!parsedItem.eventId || !parsedItem.eventTitle || !parsedItem.tierId) {
-          return res.status(400).json({ error: 'Dados obrigatórios do evento em falta.' });
-        }
-
-        subtotalKz += parsedItem.unitPriceKz * parsedItem.quantity;
-        items.push(parsedItem);
+          source: 'official',
+        });
       }
+
+      const settings = await store.getPlatformSettings();
+      const matchedCoupon = couponRaw ? await store.getCoupon(couponRaw) : null;
+      const couponRate = matchedCoupon && matchedCoupon.active ? matchedCoupon.discountRate : 0;
+
 
       const settings = await store.getPlatformSettings();
       const serviceFeeKz = Math.round(subtotalKz * settings.serviceFeeRate);
@@ -1880,12 +1885,25 @@ export function createApiApp(): express.Express {
       const amountKz = Math.max(500, subtotalKz + serviceFeeKz - discountKz);
 
       const txId = crypto.randomUUID();
-      const orderId = `RLZ-${Date.now().toString().slice(-6)}-${crypto
-        .randomInt(100, 999)
-        .toString()}`;
+      const orderId = `RLZ-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999).toString()}`;
       const mcxReference = generateMcxReference();
       const now = Date.now();
       const ttlMs = method === 'mcx_express' ? 90 * 1000 : 48 * 60 * 60 * 1000;
+
+      const reservedItems = await store.reserveTicketInventory(
+        txId,
+        items.map((item) => ({ eventId: item.eventId, tierId: item.tierId, quantity: item.quantity }))
+      );
+      reservedTxId = txId;
+      for (const item of items) {
+        const reserved = reservedItems.find((entry) => entry.eventId === item.eventId && entry.tierId === item.tierId);
+        if (!reserved) throw new Error('INVENTORY_RESERVATION_MISMATCH');
+        item.unitPriceKz = reserved.unitPriceKz;
+      }
+      subtotalKz = items.reduce((sum, item) => sum + item.unitPriceKz * item.quantity, 0);
+      const serviceFeeKz = Math.round(subtotalKz * settings.serviceFeeRate);
+      const discountKz = couponRate > 0 ? Math.round(subtotalKz * couponRate) : 0;
+      const amountKz = Math.max(500, subtotalKz + serviceFeeKz - discountKz);
 
       const tx: StoredTransaction = {
         txId,
@@ -1927,6 +1945,8 @@ export function createApiApp(): express.Express {
         });
 
         if (!emisResponse.ok) {
+          await store.releaseTicketInventory(txId);
+          reservedTxId = null;
           return res.status(502).json({
             error:
               'Não foi possível iniciar a sessão no gateway EMIS Multicaixa Express. Verifique as credenciais configuradas.',
@@ -1940,8 +1960,14 @@ export function createApiApp(): express.Express {
       }
 
       await store.createTransaction(tx);
+      reservedTxId = null;
       return res.status(201).json(serializeTx(tx));
     } catch (err) {
+      if (reservedTxId) {
+        try { await store.releaseTicketInventory(reservedTxId); } catch (releaseError) {
+          console.error('Inventory release after initiation failure:', releaseError);
+        }
+      }
       console.error('MCX initiate error:', err);
       return res
         .status(500)
