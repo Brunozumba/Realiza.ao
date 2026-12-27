@@ -1127,6 +1127,7 @@ export function createDataStore(initialMcxEntityCode: string) {
     },
 
     async listEvents(): Promise<TicketEvent[]> {
+      await readyDb();
       const sql = getNeonSql();
       if (sql) {
         try {
@@ -1141,6 +1142,7 @@ export function createDataStore(initialMcxEntityCode: string) {
     },
 
     async getEventById(eventId: string): Promise<TicketEvent | null> {
+      await readyDb();
       const sql = getNeonSql();
       if (sql) {
         try {
@@ -1155,6 +1157,7 @@ export function createDataStore(initialMcxEntityCode: string) {
     },
 
     async saveEvent(event: TicketEvent, actorId: string, canManageAll: boolean): Promise<TicketEvent> {
+      await readyDb();
       const sql = getNeonSql();
       if (sql) {
         try {
@@ -1218,6 +1221,7 @@ export function createDataStore(initialMcxEntityCode: string) {
     },
 
     async deleteEvent(eventId: string, actorId: string, canManageAll: boolean): Promise<boolean> {
+      await readyDb();
       const sql = getNeonSql();
       if (sql) {
         try {
