@@ -17,7 +17,7 @@ npx wrangler secret put AUTH_SESSION_SECRET
 npx wrangler secret put TICKET_SIGNING_SECRET
 ```
 
-Os dois segredos de assinatura devem ser valores aleatórios independentes, com pelo menos 32 bytes cada. Nunca os guardar no GitHub nem no código do frontend.
+Os dois segredos de assinatura devem ser valores aleatórios independentes, com pelo menos 32 bytes cada. Nunca os guardar no GitHub nem no código do frontend. Os valores fixos definidos em `previews.vars` são exclusivamente chaves públicas de teste para builds isolados; não são usados em produção e nunca devem ser reutilizados como segredos reais.
 
 Para activar a conta administrativa Master, configurar também:
 
@@ -36,6 +36,10 @@ npx wrangler secret put MCX_CALLBACK_SECRET
 ```
 
 Configurar ainda `APP_URL=https://realiza.ao` e `MCX_ENTITY_CODE` nas variáveis do Worker. Sem credenciais EMIS, a aplicação pode funcionar e permitir registo/login, mas os pagamentos devem permanecer indisponíveis (fail-closed).
+
+## Ambiente de pré-visualização
+
+Os previews usam `REALIZA_RUNTIME=cloudflare-worker-preview`, `NODE_ENV=development` e armazenamento em memória. As chaves de assinatura de preview são valores públicos de teste, sem ligação ao Neon nem aos dados de produção. Não usar previews para contas, pagamentos ou dados reais.
 
 ## Desenvolvimento e publicação
 
