@@ -1,0 +1,11 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -35,7 +35,4 @@
+         "test:tap": "mocha --reporter tap --check-leaks --grep .",
+         "test:webpack": "npm pack && mv iconv-lite-*.tgz test/webpack/iconv-lite.tgz && cd test/webpack && npm install && npm run test && rm iconv-lite.tgz"
+     },
+-    "browser": {
+-        "stream": false
+-    },
+     "devDependencies": {
