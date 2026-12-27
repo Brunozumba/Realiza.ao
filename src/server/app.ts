@@ -1795,6 +1795,7 @@ export function createApiApp(): express.Express {
   // Initiate Multicaixa Express (Push App) or Multicaixa Reference payment
   app.post('/api/payments/mcx/initiate', async (req, res) => {
     let reservedTxId: string | null = null;
+    let createdTxId: string | null = null;
     try {
       if (!MCX_FRAME_TOKEN && !MCX_SANDBOX_ENABLED) {
         return res.status(503).json({
@@ -1921,6 +1922,10 @@ export function createApiApp(): express.Express {
         expiresAt: new Date(now + ttlMs).toISOString(),
       };
 
+      await store.createTransaction(tx);
+      reservedTxId = null;
+      createdTxId = txId;
+
       // If live EMIS GPO token is configured in server environment, request real WebFrame token
       if (MCX_FRAME_TOKEN) {
         const callbackBase = (process.env.APP_URL || '').replace(/\/$/, '');
@@ -1939,8 +1944,12 @@ export function createApiApp(): express.Express {
         });
 
         if (!emisResponse.ok) {
+          await store.updateTransaction(txId, {
+            status: 'DECLINED',
+            declineReason: 'O gateway EMIS recusou a iniciação do pagamento.',
+          });
           await store.releaseTicketInventory(txId);
-          reservedTxId = null;
+          createdTxId = null;
           return res.status(502).json({
             error:
               'Não foi possível iniciar a sessão no gateway EMIS Multicaixa Express. Verifique as credenciais configuradas.',
@@ -1948,18 +1957,38 @@ export function createApiApp(): express.Express {
         }
 
         const emisData = (await emisResponse.json()) as { id?: string };
-        if (emisData.id) {
-          tx.frameUrl = `${EMIS_GPO_FRAME_BASE}?token=${encodeURIComponent(emisData.id)}`;
+        if (!emisData.id) {
+          await store.updateTransaction(txId, {
+            status: 'DECLINED',
+            declineReason: 'O gateway EMIS não devolveu um identificador de sessão.',
+          });
+          await store.releaseTicketInventory(txId);
+          createdTxId = null;
+          return res.status(502).json({
+            error: 'O gateway EMIS não devolveu uma sessão de pagamento válida.',
+          });
         }
+        tx.frameUrl = `${EMIS_GPO_FRAME_BASE}?token=${encodeURIComponent(emisData.id)}`;
+        await store.updateTransaction(txId, { frameUrl: tx.frameUrl });
       }
 
-      await store.createTransaction(tx);
-      reservedTxId = null;
+      createdTxId = null;
       return res.status(201).json(serializeTx(tx));
     } catch (err) {
       if (reservedTxId) {
         try { await store.releaseTicketInventory(reservedTxId); } catch (releaseError) {
           console.error('Inventory release after initiation failure:', releaseError);
+        }
+      }
+      if (createdTxId) {
+        try {
+          await store.updateTransaction(createdTxId, {
+            status: 'DECLINED',
+            declineReason: 'Falha ao comunicar com o gateway de pagamentos.',
+          });
+          await store.releaseTicketInventory(createdTxId);
+        } catch (releaseError) {
+          console.error('Transaction cleanup after gateway failure:', releaseError);
         }
       }
       console.error('MCX initiate error:', err);
@@ -1998,7 +2027,7 @@ export function createApiApp(): express.Express {
   // Sandbox confirmation / decline simulator (strictly disabled when live MCX_FRAME_TOKEN is configured)
   app.post('/api/payments/mcx/sandbox-action', async (req, res) => {
     try {
-      if (IS_PRODUCTION_DEPLOYMENT || !MCX_SANDBOX_ENABLED) {
+      if (IS_PRODUCTION_DEPLOYMENT || MCX_FRAME_TOKEN || !MCX_SANDBOX_ENABLED) {
         return res
           .status(403)
           .json({ error: 'Simulação de pagamentos desactivada neste ambiente.' });
