@@ -1877,13 +1877,6 @@ export function createApiApp(): express.Express {
       const couponRate = matchedCoupon && matchedCoupon.active ? matchedCoupon.discountRate : 0;
 
 
-      const settings = await store.getPlatformSettings();
-      const serviceFeeKz = Math.round(subtotalKz * settings.serviceFeeRate);
-      const matchedCoupon = couponRaw ? await store.getCoupon(couponRaw) : null;
-      const couponRate = matchedCoupon && matchedCoupon.active ? matchedCoupon.discountRate : 0;
-      const discountKz = couponRate > 0 ? Math.round(subtotalKz * couponRate) : 0;
-      const amountKz = Math.max(500, subtotalKz + serviceFeeKz - discountKz);
-
       const txId = crypto.randomUUID();
       const orderId = `RLZ-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999).toString()}`;
       const mcxReference = generateMcxReference();
