@@ -130,7 +130,7 @@ Nenhuma fase seguinte deve começar enquanto existir qualquer caixa por marcar n
 6. Não foi executado teste funcional de compra sandbox, concorrência de stock, callback EMIS ou QR em ambiente Vercel porque não há deployment activo.
 7. Integração EMIS real continua sem credenciais oficiais `MCX_FRAME_TOKEN` e `MCX_CALLBACK_SECRET`; não é possível validar liquidação real.
 8. Produção exige definir `ADMIN_EMAIL`, `ADMIN_PASSCODE` (mínimo 16 caracteres), credenciais EMIS e `APP_URL` definitivo na Vercel.
-9. Auditoria de dependências concluída sem vulnerabilidades (0 info/low/moderate/high/critical após remover Drizzle Kit não utilizado); faltam testes automatizados de API e cenários de integração.
+9. Auditoria de dependências concluída sem vulnerabilidades (0 info/low/moderate/high/critical após remover Drizzle Kit não utilizado); testes smoke de API foram adicionados ao CI, mas cenários de integração com Neon/EMIS ainda faltam.
 10. Deploy de preview/produção está bloqueado pelo limite diário de deployments da Vercel; a última tentativa devolveu `api-deployments-free-per-day` e `retryAfter=86400`.
 
 ### Regra de conclusão
@@ -151,3 +151,10 @@ A Fase 1 continua aberta. Não fazer merge para `main`, não activar pagamentos 
 - Dados iniciais partilhados entre frontend/backend e semeados na primeira inicialização.
 - UI passa a ler campanhas do servidor e a persistir operações administrativas no Neon.
 - Validação funcional aguarda deployment protegido.
+
+
+### Testes automatizados adicionados
+
+- `tests/api.test.ts` cobre health/readiness, catálogo público de eventos, campanhas activas, bloqueio de pagamento sem gateway e autenticação obrigatória no check-in.
+- Workflow CI passa a executar `npm test` além da auditoria de dependências, TypeScript e build.
+- Estes são testes smoke com armazenamento em memória; não substituem testes integrados com Neon, concorrência real, EMIS ou scanners em dispositivos.
