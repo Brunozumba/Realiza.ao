@@ -151,3 +151,11 @@ export const platformTestimonialsTable = pgTable('platform_testimonials', {
   active: boolean('active').notNull().default(true),
   createdAt: text('created_at').notNull(),
 });
+
+
+export const ticketCheckinsTable = pgTable('ticket_checkins', {
+  ticketCode: text('ticket_code').primaryKey(),
+  transactionId: text('transaction_id').notNull(),
+  checkedInBy: text('checked_in_by').notNull(),
+  checkedInAt: text('checked_in_at').notNull(),
+});
