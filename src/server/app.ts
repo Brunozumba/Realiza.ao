@@ -608,6 +608,14 @@ export function createApiApp(): express.Express {
   // Readiness check: verify the configured database, not just that the process is alive.
   app.get('/api/health', async (_req, res) => {
     try {
+      if (IS_VERCEL_DEPLOYMENT && !isNeonConfigured()) {
+        return res.status(503).json({
+          ok: false,
+          service: 'realiza.ao',
+          database: 'unavailable',
+          error: 'A base de dados Neon não está configurada neste deployment.',
+        });
+      }
       await store.getPlatformSettings();
       return res.json({
         ok: true,
