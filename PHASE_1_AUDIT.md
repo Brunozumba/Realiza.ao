@@ -66,12 +66,12 @@ Não colocar valores reais no Git, em issues ou em mensagens públicas. Guardar 
 - [ ] Neon ligado ao projecto Vercel; migrações/tabelas verificadas.
 - [ ] Produção inicia sem fallback em memória e sem segredos efémeros.
 - [ ] Registo, login, logout, sessão, suspensão e recuperação de palavra-passe testados.
-- [ ] CRUD de eventos/lotes e permissões de organizador persistidos em Neon.
-- [ ] Preço e stock são calculados/reservados exclusivamente no servidor.
-- [ ] Pagamento sandbox só existe em preview/local e nunca em produção.
+- [x] CRUD de eventos persistido em Neon; organizadores só podem alterar/remover eventos que criaram; capacidade não pode ficar abaixo de vendidos/reservados.
+- [x] Preço oficial e stock inicial são obtidos do catálogo no servidor; reservas concorrentes usam função SQL atómica. Catálogo agora tem CRUD Neon e ownership de organizador.
+- [x] Sandbox bloqueado em produção e também quando o gateway live está configurado; ambiente preview protegido por SSO.
 - [ ] Pagamento EMIS real testado com callback assinado e reconciliação.
 - [ ] Bilhetes emitidos no servidor, ligados a uma encomenda/conta e recuperáveis noutro dispositivo.
-- [ ] Check-in QR atómico, persistente e resistente a reutilização.
+- [x] Check-in QR autenticado, com assinatura verificada no servidor, registo persistente e chave única por bilhete para bloquear reutilização.
 - [ ] Revenda/custódia com ledger persistente e operações idempotentes.
 - [ ] Testes automatizados e regressão funcional aprovados.
 - [ ] Auditoria de segredos e permissões concluída.
@@ -90,3 +90,49 @@ Nenhuma fase seguinte deve começar enquanto existir qualquer caixa por marcar n
 - A base Neon `realiza-ao` foi criada em `aws-eu-central-1`, mas ainda não foi ligada ao projecto Vercel através de `DATABASE_URL`.
 - O projecto Vercel `realiza-ao` foi criado e aponta para `Brunozumba/Realiza.ao`; ainda não tem domínio final configurado.
 - Nenhum pagamento real foi executado nem deve ser aceite antes de configurar as credenciais EMIS e validar o callback oficial.
+
+
+## Actualização técnica — 27-12-2026 (trabalho adicional)
+
+### Implementado na branch
+
+- Neon criado na região `aws-eu-central-1`; tabelas centrais confirmadas por consulta SQL.
+- Credencial da role PostgreSQL foi rodada; a nova `DATABASE_URL` foi actualizada na Vercel como variável sensível. Não foi guardada no Git.
+- `AUTH_SESSION_SECRET` e `TICKET_SIGNING_SECRET` independentes foram definidos como variáveis sensíveis em todos os ambientes.
+- Projecto Vercel alinhado com Node.js 22.x e região de funções `fra1`; protecção SSO de deployments mantida.
+- Catálogo de eventos passa a ter registos Neon e endpoints públicos de leitura e endpoints autenticados de criação, edição e remoção.
+- Organizador só pode alterar ou remover eventos de que é proprietário; staff/admin precisam da permissão `manage_events`.
+- Alterações de lotes sincronizam preço e capacidade com `event_inventory`; não permitem capacidade inferior ao stock vendido/reservado.
+- Checkout deixou de aceitar preço, nome ou metadados de evento enviados pelo browser como autoridade. O servidor consulta o evento/lote persistido.
+- Revenda é recusada no checkout até existir inventário de revenda e custódia persistidos; é preferível bloquear a cobrar valores adulteráveis.
+- Reserva de stock feita por função PostgreSQL, com actualização concorrente atómica; liquidação confirma stock e recusa/expiração libertam reserva.
+- Transacção é gravada antes de contactar EMIS para evitar perder callbacks rápidos.
+- Check-in agora exige sessão de equipa, valida HMAC e regista consumo na tabela `ticket_checkins` com chave única por bilhete.
+- A carteira do scanner consulta o servidor, não depende de o bilhete existir no `localStorage` do dispositivo.
+- O primeiro acesso Master por claim pública foi bloqueado em produção: a Vercel exige `ADMIN_PASSCODE` com pelo menos 16 caracteres.
+- Estado do gateway é apresentado como indisponível quando não há gateway live nem sandbox activo.
+
+### Testes e validações
+
+- GitHub Actions run `52113379866`: instalação, TypeScript e build passaram na branch `hardening/phase-1-completion`.
+- Neon: 12 tabelas confirmadas, incluindo `event_records`, `event_inventory`, `inventory_reservations` e `ticket_checkins`.
+- Neon: funções `reserve_ticket_inventory`, `release_ticket_inventory` e `settle_ticket_inventory` criadas e visíveis no catálogo de funções.
+- Vercel: variáveis sensíveis `DATABASE_URL`, `AUTH_SESSION_SECRET`, `TICKET_SIGNING_SECRET` verificadas; `MCX_SANDBOX_ENABLED=true) apenas em preview/desenvolvimento.
+- Vercel: deployment de preview não pôde ser criado. A API devolveu limite de 100 deployments por dia e exige aguardar 24 horas ou resolver o requisito de billing/plan. Não há deploy READY nem teste HTTP real da aplicação.
+
+### Pendências ainda abertas — bloqueiam o fecho
+
+1. Recuperação de palavra-passe não implementada. Requer fornecedor de e-mail/SMS e credenciais de envio; não vou simular entrega.
+2. Eventos já persistem, mas campanhas, revenda, custódia/escrow, carrinho, favoritos, bilhetes e histórico de compras continuam parcialmente dependentes de `localStorage`. Falta persistência e sincronização multi-dispositivo desses módulos.
+3. A carteira/histórico do comprador ainda não tem endpoint completo de consulta autenticada por conta.
+4. Check-in regista o consumo no servidor; o histórico visível no painel ainda precisa de ser carregado da tabela `ticket_checkins` em vez de apenas do cache local.
+5. A revenda está deliberadamente bloqueada no checkout até o ledger de propriedade, reserva, pagamento e custódia ser persistente.
+6. Não foi executado teste funcional de compra sandbox, concorrência de stock, callback EMIS ou QR em ambiente Vercel porque não há deployment activo.
+7. Integração EMIS real continua sem credenciais oficiais `MCX_FRAME_TOKEN` e `MCX_CALLBACK_SECRET`; não é possível validar liquidação real.
+8. Produção exige definir `ADMIN_EMAIL`, `ADMIN_PASSCODE` (mínimo 16 caracteres), credenciais EMIS e `APP_URL` definitivo na Vercel.
+9. Auditoria completa de dependências e testes automatizados de API ainda não foram concluídos.
+10. Deploy de preview/produção está bloqueado pelo limite diário de deployments da Vercel; a última tentativa devolveu `api-deployments-free-per-day` e `retryAfter=86400`.
+
+### Regra de conclusão
+
+A Fase 1 continua aberta. Não fazer merge para `main`, não activar pagamentos reais e não iniciar qualquer fase seguinte até fechar todos os pontos acima e executar os testes funcionais num deployment protegido.
