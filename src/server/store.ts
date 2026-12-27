@@ -257,6 +257,7 @@ export function createDataStore(initialMcxEntityCode: string) {
     INITIAL_TESTIMONIALS.map((t) => [t.id, t])
   );
   let dbSeededShowcase = false;
+  let dbSeededEvents = false;
 
   const memSettings: PlatformSettingsRecord = {
     serviceFeeRate: 0.05,
@@ -290,7 +291,7 @@ export function createDataStore(initialMcxEntityCode: string) {
     try {
       await ensureNeonSchema(initialMcxEntityCode);
       const sql = getNeonSql();
-      if (sql) {
+      if (sql && !dbSeededEvents) {
         for (const event of INITIAL_EVENTS) {
           await sql`
             INSERT INTO event_records (id, slug, owner_id, payload, updated_at)
@@ -305,6 +306,7 @@ export function createDataStore(initialMcxEntityCode: string) {
             `;
           }
         }
+        dbSeededEvents = true;
       }
       if (!dbSeededShowcase) {
         dbSeededShowcase = true;
@@ -359,6 +361,7 @@ export function createDataStore(initialMcxEntityCode: string) {
       return db;
     } catch (error) {
       dbSeededShowcase = false;
+      dbSeededEvents = false;
       console.error('Database initialization failed:', error);
       throw new Error('Falha ao conectar à base de dados.', { cause: error });
     }
