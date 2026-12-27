@@ -9,7 +9,7 @@
 
 ## Configuração obrigatória no Cloudflare
 
-Definir estes segredos no Worker `realiza-ao-app` (Dashboard → Workers & Pages → Settings → Variables and Secrets), ou através do Wrangler:
+Definir estes segredos no Worker `realiza` (Dashboard → Workers & Pages → Settings → Variables and Secrets), ou através do Wrangler:
 
 ```sh
 npx wrangler secret put DATABASE_URL
