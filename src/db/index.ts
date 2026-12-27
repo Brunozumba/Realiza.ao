@@ -182,6 +182,126 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
         CREATE INDEX IF NOT EXISTS ticket_checkins_transaction_idx
         ON ticket_checkins (transaction_id)
       `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS event_inventory (
+          event_id TEXT NOT NULL,
+          tier_id TEXT NOT NULL,
+          price_kz INTEGER NOT NULL CHECK (price_kz > 0),
+          capacity INTEGER NOT NULL CHECK (capacity >= 0),
+          sold INTEGER NOT NULL DEFAULT 0 CHECK (sold >= 0),
+          reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved >= 0),
+          PRIMARY KEY (event_id, tier_id),
+          CHECK (sold + reserved <= capacity)
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS inventory_reservations (
+          tx_id TEXT PRIMARY KEY,
+          items JSONB NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          created_at TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE OR REPLACE FUNCTION reserve_ticket_inventory(p_tx_id TEXT, p_items JSONB)
+        RETURNS JSONB LANGUAGE plpgsql AS $
+        DECLARE
+          item RECORD;
+          v_price INTEGER;
+          v_result JSONB := '[]'::jsonb;
+        BEGIN
+          IF jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
+            RAISE EXCEPTION 'INVALID_INVENTORY_ITEMS';
+          END IF;
+          FOR item IN
+            SELECT event_id, tier_id, quantity
+            FROM jsonb_to_recordset(p_items) AS x(event_id TEXT, tier_id TEXT, quantity INTEGER)
+          LOOP
+            IF item.quantity IS NULL OR item.quantity < 1 OR item.quantity > 10 THEN
+              RAISE EXCEPTION 'INVALID_INVENTORY_QUANTITY';
+            END IF;
+            UPDATE event_inventory
+            SET reserved = reserved + item.quantity
+            WHERE event_id = item.event_id
+              AND tier_id = item.tier_id
+              AND sold + reserved + item.quantity <= capacity
+            RETURNING price_kz INTO v_price;
+            IF NOT FOUND THEN
+              RAISE EXCEPTION 'INVENTORY_UNAVAILABLE';
+            END IF;
+            v_result := v_result || jsonb_build_array(jsonb_build_object(
+              'eventId', item.event_id,
+              'tierId', item.tier_id,
+              'quantity', item.quantity,
+              'unitPriceKz', v_price
+            ));
+          END LOOP;
+          INSERT INTO inventory_reservations (tx_id, items, status, created_at)
+          VALUES (p_tx_id, v_result, 'PENDING', now()::text);
+          RETURN v_result;
+        END;
+        $
+      `;
+
+      await sql`
+        CREATE OR REPLACE FUNCTION release_ticket_inventory(p_tx_id TEXT)
+        RETURNS BOOLEAN LANGUAGE plpgsql AS $
+        DECLARE
+          reservation RECORD;
+          item RECORD;
+        BEGIN
+          SELECT items, status INTO reservation
+          FROM inventory_reservations
+          WHERE tx_id = p_tx_id
+          FOR UPDATE;
+          IF NOT FOUND OR reservation.status <> 'PENDING' THEN
+            RETURN FALSE;
+          END IF;
+          FOR item IN
+            SELECT event_id, tier_id, quantity
+            FROM jsonb_to_recordset(reservation.items) AS x(event_id TEXT, tier_id TEXT, quantity INTEGER)
+          LOOP
+            UPDATE event_inventory
+            SET reserved = GREATEST(0, reserved - item.quantity)
+            WHERE event_id = item.event_id AND tier_id = item.tier_id;
+          END LOOP;
+          UPDATE inventory_reservations SET status = 'RELEASED' WHERE tx_id = p_tx_id;
+          RETURN TRUE;
+        END;
+        $
+      `;
+
+      await sql`
+        CREATE OR REPLACE FUNCTION settle_ticket_inventory(p_tx_id TEXT)
+        RETURNS BOOLEAN LANGUAGE plpgsql AS $
+        DECLARE
+          reservation RECORD;
+          item RECORD;
+        BEGIN
+          SELECT items, status INTO reservation
+          FROM inventory_reservations
+          WHERE tx_id = p_tx_id
+          FOR UPDATE;
+          IF NOT FOUND OR reservation.status <> 'PENDING' THEN
+            RETURN FALSE;
+          END IF;
+          FOR item IN
+            SELECT event_id, tier_id, quantity
+            FROM jsonb_to_recordset(reservation.items) AS x(event_id TEXT, tier_id TEXT, quantity INTEGER)
+          LOOP
+            UPDATE event_inventory
+            SET reserved = GREATEST(0, reserved - item.quantity),
+                sold = sold + item.quantity
+            WHERE event_id = item.event_id AND tier_id = item.tier_id;
+          END LOOP;
+          UPDATE inventory_reservations SET status = 'CONFIRMED' WHERE tx_id = p_tx_id;
+          RETURN TRUE;
+        END;
+        $
+      `;
+
 
       const now = new Date().toISOString();
       await sql`
