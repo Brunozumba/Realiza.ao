@@ -17,7 +17,9 @@
   "previews": {
     "vars": {
       "NODE_ENV": "development",
-      "REALIZA_RUNTIME": "cloudflare-worker-preview"
+      "REALIZA_RUNTIME": "cloudflare-worker-preview",
+      "AUTH_SESSION_SECRET": "preview-only-session-secret-not-for-production-32-bytes",
+      "TICKET_SIGNING_SECRET": "preview-only-ticket-signing-secret-not-for-production-32-bytes"
     }
   },
   "observability": {
