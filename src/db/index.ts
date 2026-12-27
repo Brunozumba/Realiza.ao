@@ -169,6 +169,20 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
         )
       `;
 
+      await sql`
+        CREATE TABLE IF NOT EXISTS ticket_checkins (
+          ticket_code TEXT PRIMARY KEY,
+          transaction_id TEXT NOT NULL REFERENCES transactions(tx_id),
+          checked_in_by TEXT NOT NULL,
+          checked_in_at TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE INDEX IF NOT EXISTS ticket_checkins_transaction_idx
+        ON ticket_checkins (transaction_id)
+      `;
+
       const now = new Date().toISOString();
       await sql`
         INSERT INTO platform_settings (id, service_fee_rate, mcx_entity_code, maintenance_notice, updated_at)
