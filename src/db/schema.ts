@@ -41,6 +41,7 @@ export interface StoredSignedTicket {
   holderPhone: string;
   issuedAt: string;
   checkedIn: boolean;
+  checkedInAt?: string;
   source: 'official' | 'resale';
   sellerName?: string;
   safeTicketProtected: boolean;
