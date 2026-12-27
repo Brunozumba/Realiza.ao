@@ -40,6 +40,13 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
+    "wrangler": "^4.177.0",
     "@types/express": "^4.17.21"
+  },
+  "overrides": {
+    "iconv-lite": "0.7.0"
+  },
+  "patchedDependencies": {
+    "iconv-lite@0.7.0": "patches/iconv-lite@0.7.0.patch"
   }
 }
