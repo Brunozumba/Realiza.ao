@@ -605,9 +605,23 @@ export function createApiApp(): express.Express {
     };
   }
 
-  // Healthcheck endpoint for Vercel & uptime probes
-  app.get('/api/health', (_req, res) => {
-    return res.json({ ok: true, service: 'realiza.ao' });
+  // Readiness check: verify the configured database, not just that the process is alive.
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await store.getPlatformSettings();
+      return res.json({
+        ok: true,
+        service: 'realiza.ao',
+        database: isNeonConfigured() ? 'neon' : 'memory',
+      });
+    } catch (error) {
+      console.error('Healthcheck database error:', error);
+      return res.status(503).json({
+        ok: false,
+        service: 'realiza.ao',
+        database: 'unavailable',
+      });
+    }
   });
 
   app.get('/api/campaigns', async (_req, res) => {
