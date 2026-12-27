@@ -1991,6 +1991,7 @@ export function createApiApp(): express.Express {
             status: 'EXPIRED',
             declineReason,
           })) || { ...tx, status: 'EXPIRED', declineReason };
+        await store.releaseTicketInventory(txId);
       }
 
       return res.json(serializeTx(tx));
@@ -2033,10 +2034,12 @@ export function createApiApp(): express.Express {
             status: 'EXPIRED',
             declineReason,
           })) || { ...tx, status: 'EXPIRED', declineReason };
+        await store.releaseTicketInventory(txId);
         return res.json(serializeTx(expired));
       }
 
       if (action === 'approve') {
+        await store.settleTicketInventory(txId);
         const paidAt = new Date().toISOString();
         const tickets = mintTicketsForTransaction(tx);
         const approved =
@@ -2048,6 +2051,7 @@ export function createApiApp(): express.Express {
         return res.json(serializeTx(approved));
       }
 
+      await store.releaseTicketInventory(txId);
       const declineReason =
         'Pagamento recusado pelo titular na aplicação Multicaixa Express.';
       const declined =
@@ -2094,6 +2098,7 @@ export function createApiApp(): express.Express {
       const tx = await store.findTransactionByReference(reference);
       if (tx && tx.status === 'PENDING') {
         if (status === 'ACCEPTED' || status === 'PAID' || status === 'AUTHORIZED') {
+          await store.settleTicketInventory(tx.txId);
           const paidAt = new Date().toISOString();
           const tickets = tx.tickets || mintTicketsForTransaction(tx);
           await store.updateTransaction(tx.txId, {
@@ -2102,6 +2107,7 @@ export function createApiApp(): express.Express {
             tickets,
           });
         } else if (status === 'REJECTED' || status === 'DECLINED') {
+          await store.releaseTicketInventory(tx.txId);
           await store.updateTransaction(tx.txId, {
             status: 'DECLINED',
             declineReason: 'Transação recusada pela rede EMIS.',
