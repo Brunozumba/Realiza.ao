@@ -700,7 +700,7 @@ export function AdminDashboardView({
               <div className="flex items-center justify-between">
                 <span>Modo EMIS</span>
                 <span className="font-mono font-semibold text-[#FF5A00]">
-                  {overview?.settings.mcxMode === 'live' ? 'PRODUÇÃO' : 'SANDBOX'}
+                  {overview?.settings.mcxMode === 'live' ? 'PRODUÇÃO' : overview?.settings.mcxMode === 'sandbox' ? 'SANDBOX' : 'INDISPONÍVEL'}
                 </span>
               </div>
             </div>
