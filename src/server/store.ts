@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { desc, eq, or } from 'drizzle-orm';
 import { ensureNeonSchema, getNeonDb, getNeonSql } from '../db/index.ts';
 import { INITIAL_EVENTS } from '../data/events.ts';
+import { INITIAL_PROMO_CAMPAIGNS } from '../data/campaigns.ts';
 import {
   adminAuditLogsTable,
   adminCredentialsTable,
@@ -260,6 +261,7 @@ export function createDataStore(initialMcxEntityCode: string) {
   );
   let dbSeededShowcase = false;
   let dbSeededEvents = false;
+  let dbSeededCampaigns = false;
 
   const memSettings: PlatformSettingsRecord = {
     serviceFeeRate: 0.05,
@@ -309,6 +311,16 @@ export function createDataStore(initialMcxEntityCode: string) {
           }
         }
         dbSeededEvents = true;
+      }
+      if (sql && !dbSeededCampaigns) {
+        for (const campaign of INITIAL_PROMO_CAMPAIGNS) {
+          await sql`
+            INSERT INTO promo_campaigns (id, payload, active, created_at, updated_at)
+            VALUES (${campaign.id}, ${JSON.stringify(campaign)}::jsonb, ${campaign.active}, ${campaign.createdAt}, now()::text)
+            ON CONFLICT (id) DO NOTHING
+          `;
+        }
+        dbSeededCampaigns = true;
       }
       if (!dbSeededShowcase) {
         dbSeededShowcase = true;
@@ -364,6 +376,7 @@ export function createDataStore(initialMcxEntityCode: string) {
     } catch (error) {
       dbSeededShowcase = false;
       dbSeededEvents = false;
+      dbSeededCampaigns = false;
       console.error('Database initialization failed:', error);
       throw new Error('Falha ao conectar à base de dados.', { cause: error });
     }
