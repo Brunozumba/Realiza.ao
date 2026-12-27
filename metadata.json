@@ -1,0 +1,6 @@
+{
+  "name": "PalcoPass — Bilheteira & Multicaixa Express",
+  "description": "Plataforma completa de venda de bilhetes, ingressos e passes digitais com pagamento integrado via Multicaixa Express (EMIS), carteira QR e validação de entradas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
