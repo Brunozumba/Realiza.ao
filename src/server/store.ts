@@ -252,7 +252,7 @@ export function createDataStore(initialMcxEntityCode: string) {
   const memTicketCheckins = new Map<string, { transactionId: string; checkedInBy: string; checkedInAt: string }>();
   const memInventoryReservations = new Map<string, Array<{ eventId: string; tierId: string; quantity: number; unitPriceKz: number }>>();
   const memEvents = new Map<string, TicketEvent>(INITIAL_EVENTS.map((event) => [event.id, event]));
-  const memCampaigns = new Map<string, PromoCampaign>();
+  const memCampaigns = new Map<string, PromoCampaign>(INITIAL_PROMO_CAMPAIGNS.map((campaign) => [campaign.id, campaign]));
   const memPartners = new Map<string, PlatformPartner>(
     INITIAL_PARTNERS.map((p) => [p.id, p])
   );
