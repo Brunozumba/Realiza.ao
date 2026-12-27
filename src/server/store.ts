@@ -1502,7 +1502,7 @@ export function createDataStore(initialMcxEntityCode: string) {
       return updated;
     },
 
-    async listTicketCheckins(limit = 100): Promise<Array<{
+    async listTicketCheckins(limit = 100, actorId = '', canManageAll = false): Promise<Array<{
       ticketCode: string;
       checkedInBy: string;
       checkedInAt: string;
@@ -1524,7 +1524,9 @@ export function createDataStore(initialMcxEntityCode: string) {
           FROM ticket_checkins AS checkin
           JOIN transactions AS tx ON tx.tx_id = checkin.transaction_id
           CROSS JOIN LATERAL jsonb_array_elements(tx.tickets) AS ticket(value)
+          JOIN event_records AS event ON event.id = ticket.value->>'eventId'
           WHERE ticket.value->>'code' = checkin.ticket_code
+            AND (${canManageAll} = true OR event.owner_id = ${actorId})
           ORDER BY checkin.checked_in_at DESC
           LIMIT ${Math.max(1, Math.min(500, limit))}
         `;
@@ -1543,8 +1545,9 @@ export function createDataStore(initialMcxEntityCode: string) {
     async checkInTicket(
       code: string,
       checkedInBy: string,
-      verifySignature: (ticketCode: string, signature: string) => boolean
-    ): Promise<{ status: 'NOT_FOUND' | 'INVALID_SIGNATURE' | 'ALREADY_USED' | 'CHECKED_IN'; ticket?: StoredSignedTicket; checkedInAt?: string }> {
+      verifySignature: (ticketCode: string, signature: string) => boolean,
+      canManageAll = false
+    ): Promise<{ status: 'NOT_FOUND' | 'INVALID_SIGNATURE' | 'FORBIDDEN' | 'ALREADY_USED' | 'CHECKED_IN'; ticket?: StoredSignedTicket; checkedInAt?: string }> {
       const dbSql = getNeonSql();
       if (dbSql) {
         try {
@@ -1565,6 +1568,10 @@ export function createDataStore(initialMcxEntityCode: string) {
           const ticket = row.tickets.find((entry) => entry.code === code);
           if (!ticket) return { status: 'NOT_FOUND' };
           if (!verifySignature(ticket.code, ticket.signature)) return { status: 'INVALID_SIGNATURE', ticket };
+          if (!canManageAll) {
+            const ownership = await dbSql`SELECT owner_id FROM event_records WHERE id = ${ticket.eventId} LIMIT 1`;
+            if (!ownership[0] || ownership[0].owner_id !== checkedInBy) return { status: 'FORBIDDEN', ticket };
+          }
           if (ticket.checkedIn) return { status: 'ALREADY_USED', ticket };
 
           const checkedInAt = new Date().toISOString();
