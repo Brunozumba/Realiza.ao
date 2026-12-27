@@ -801,6 +801,14 @@ export default function App() {
     setUserToken(token);
     setCurrentUser(user);
     if (hasAdminPanelAccess(user.role)) {
+      fetch('/api/tickets/checkins', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { logs?: CheckInLog[] } | null) => {
+          if (Array.isArray(data?.logs)) setCheckInLogs(data.logs);
+        })
+        .catch(() => {});
       setAdminToken(token);
       setAdminUser(user);
       setActiveSection('admin');
@@ -839,6 +847,14 @@ export default function App() {
   }, [userToken, adminToken, activeSection, showToast]);
 
   const handleAdminAuthenticated = (token: string, admin: AuthUser) => {
+    fetch('/api/tickets/checkins', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { logs?: CheckInLog[] } | null) => {
+        if (Array.isArray(data?.logs)) setCheckInLogs(data.logs);
+      })
+      .catch(() => {});
     setAdminToken(token);
     setAdminUser(admin);
     setActiveSection('admin');
