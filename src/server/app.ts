@@ -1073,7 +1073,7 @@ export function createApiApp(): express.Express {
         settings: {
           serviceFeeRate: settings.serviceFeeRate,
           mcxEntityCode: settings.mcxEntityCode,
-          mcxMode: MCX_FRAME_TOKEN ? 'live' : 'sandbox',
+          mcxMode: MCX_FRAME_TOKEN ? 'live' : MCX_SANDBOX_ENABLED ? 'sandbox' : 'unavailable',
           maintenanceNotice: settings.maintenanceNotice,
         },
         auditLogs: logs,
@@ -1759,7 +1759,7 @@ export function createApiApp(): express.Express {
         settings: {
           serviceFeeRate: updated.serviceFeeRate,
           mcxEntityCode: updated.mcxEntityCode,
-          mcxMode: MCX_FRAME_TOKEN ? 'live' : 'sandbox',
+          mcxMode: MCX_FRAME_TOKEN ? 'live' : MCX_SANDBOX_ENABLED ? 'sandbox' : 'unavailable',
           maintenanceNotice: updated.maintenanceNotice,
         },
       });
