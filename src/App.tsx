@@ -172,6 +172,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    fetch('/api/events')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { events?: TicketEvent[] } | null) => {
+        if (active && Array.isArray(data?.events)) setEvents(data.events);
+      })
+      .catch(() => {
+        // Keep the local read-only cache if the server is temporarily unavailable.
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     refreshShowcase();
   }, [refreshShowcase]);
 
@@ -703,46 +716,85 @@ export default function App() {
     [userToken, adminToken]
   );
 
-  const handleCreateEvent = (newEvent: TicketEvent) => {
-    setEvents((prev) => [newEvent, ...prev]);
-    showToast(`Evento "${newEvent.title}" publicado na bilheteira.`);
-  };
-
-  const handleUpdateEvent = (updatedEvent: TicketEvent) => {
-    let sawDrop = false;
-    let sawRise = false;
-    setEvents((prev) =>
-      prev.map((evt) => {
-        if (evt.id !== updatedEvent.id) return evt;
-        for (const nextTier of updatedEvent.tiers) {
-          const prevTier = evt.tiers.find((t) => t.id === nextTier.id);
-          if (prevTier && nextTier.priceKz < prevTier.priceKz) sawDrop = true;
-          if (prevTier && nextTier.priceKz > prevTier.priceKz) sawRise = true;
-        }
-        return updatedEvent;
-      })
-    );
-    if (sawDrop && !sawRise) {
-      showToast('Preços reduzidos — os utilizadores já vêem o aviso de descida.');
-    } else if (sawRise && !sawDrop) {
-      showToast('Preços actualizados — a subida já está visível na bilheteira.');
-    } else {
-      showToast(`Evento e ingressos de "${updatedEvent.title}" actualizados.`);
+  const handleCreateEvent = async (newEvent: TicketEvent) => {
+    const token = adminToken || userToken;
+    if (!token) {
+      showToast('Inicie sessão como organizador ou administrador para publicar eventos.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/events', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ event: newEvent }),
+      });
+      const data = (await res.json()) as { event?: TicketEvent; error?: string };
+      if (!res.ok || !data.event) throw new Error(data.error || 'Não foi possível publicar o evento.');
+      setEvents((prev) => [data.event!, ...prev.filter((event) => event.id !== data.event!.id)]);
+      showToast(`Evento "${data.event.title}" publicado e guardado na base de dados.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Erro ao publicar evento.');
     }
   };
 
-  const handleToggleFeaturedEvent = (eventId: string) => {
-    setEvents((prev) =>
-      prev.map((evt) =>
-        evt.id === eventId ? { ...evt, featured: !evt.featured } : evt
-      )
-    );
+  const handleUpdateEvent = async (updatedEvent: TicketEvent) => {
+    const token = adminToken || userToken;
+    if (!token) {
+      showToast('Inicie sessão para actualizar o evento.');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(updatedEvent.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ event: updatedEvent }),
+      });
+      const data = (await res.json()) as { event?: TicketEvent; error?: string };
+      if (!res.ok || !data.event) throw new Error(data.error || 'Não foi possível actualizar o evento.');
+      let sawDrop = false;
+      let sawRise = false;
+      setEvents((prev) => prev.map((evt) => {
+        if (evt.id !== data.event!.id) return evt;
+        for (const nextTier of data.event!.tiers) {
+          const prevTier = evt.tiers.find((tier) => tier.id === nextTier.id);
+          if (prevTier && nextTier.priceKz < prevTier.priceKz) sawDrop = true;
+          if (prevTier && nextTier.priceKz > prevTier.priceKz) sawRise = true;
+        }
+        return data.event!;
+      }));
+      if (sawDrop && !sawRise) showToast('Preços reduzidos e guardados na base de dados.');
+      else if (sawRise && !sawDrop) showToast('Preços actualizados e guardados na base de dados.');
+      else showToast(`Evento "${data.event.title}" actualizado.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Erro ao actualizar evento.');
+    }
   };
 
-  const handleDeleteEvent = (eventId: string) => {
-    setEvents((prev) => prev.filter((evt) => evt.id !== eventId));
-    if (selectedEventId === eventId) setSelectedEventId(null);
-    showToast('Evento removido do catálogo realiza.ao.');
+  const handleToggleFeaturedEvent = async (eventId: string) => {
+    const event = events.find((item) => item.id === eventId);
+    if (!event) return;
+    await handleUpdateEvent({ ...event, featured: !event.featured });
+  };
+
+  const handleDeleteEvent = async (eventId: string) => {
+    const token = adminToken || userToken;
+    if (!token) {
+      showToast('Inicie sessão para remover o evento.');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(eventId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Não foi possível remover o evento.');
+      setEvents((prev) => prev.filter((event) => event.id !== eventId));
+      if (selectedEventId === eventId) setSelectedEventId(null);
+      showToast('Evento removido da base de dados.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Erro ao remover evento.');
+    }
   };
 
   const handleUserAuthenticated = (token: string, user: AuthUser) => {
