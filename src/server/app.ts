@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { StoredLineItem, StoredSignedTicket } from '../db/schema.ts';
+import { isNeonConfigured } from '../db/index.ts';
 import {
   createDataStore,
   type CouponRecord,
@@ -30,13 +31,20 @@ const INITIAL_MCX_ENTITY_CODE = /^\d{5}$/.test(process.env.MCX_ENTITY_CODE || ''
   ? String(process.env.MCX_ENTITY_CODE)
   : '00741';
 
+const DEPLOYMENT_ENV = (process.env.VERCEL_ENV || '').trim().toLowerCase();
+const IS_PRODUCTION_DEPLOYMENT = DEPLOYMENT_ENV
+  ? DEPLOYMENT_ENV === 'production'
+  : process.env.NODE_ENV === 'production';
+const MCX_SANDBOX_ENABLED =
+  !IS_PRODUCTION_DEPLOYMENT && process.env.MCX_SANDBOX_ENABLED === 'true';
+
 const TICKET_SIGNING_SECRET =
   (process.env.TICKET_SIGNING_SECRET || '').trim() ||
-  crypto.randomBytes(32).toString('hex');
+  (!IS_PRODUCTION_DEPLOYMENT ? crypto.randomBytes(32).toString('hex') : '');
 
 const AUTH_SESSION_SECRET =
   (process.env.AUTH_SESSION_SECRET || '').trim() ||
-  crypto.randomBytes(32).toString('hex');
+  (!IS_PRODUCTION_DEPLOYMENT ? crypto.randomBytes(32).toString('hex') : '');
 
 // Optional env-configured Admin credentials (when set, always override first-run claimed admin)
 const ENV_ADMIN_PASSCODE = (process.env.ADMIN_PASSCODE || '').trim();
@@ -304,6 +312,19 @@ function sanitizeShortString(value: unknown, maxLen: number): string {
 const store = createDataStore(INITIAL_MCX_ENTITY_CODE);
 
 export function createApiApp(): express.Express {
+  if (IS_PRODUCTION_DEPLOYMENT) {
+    const missing: string[] = [];
+    if (!isNeonConfigured()) missing.push('DATABASE_URL');
+    if (Buffer.byteLength(AUTH_SESSION_SECRET, 'utf8') < 32) missing.push('AUTH_SESSION_SECRET (mínimo 32 bytes)');
+    if (Buffer.byteLength(TICKET_SIGNING_SECRET, 'utf8') < 32) missing.push('TICKET_SIGNING_SECRET (mínimo 32 bytes)');
+    if (!MCX_FRAME_TOKEN) missing.push('MCX_FRAME_TOKEN');
+    if (!MCX_CALLBACK_SECRET) missing.push('MCX_CALLBACK_SECRET');
+    if (!process.env.APP_URL || !/^https:\/\//i.test(process.env.APP_URL.trim())) missing.push('APP_URL (HTTPS)');
+    if (missing.length > 0) {
+      throw new Error(`Configuração de produção incompleta: ${missing.join(', ')}`);
+    }
+  }
+
   const app = express();
   app.set('trust proxy', 1);
 
@@ -1769,6 +1790,12 @@ export function createApiApp(): express.Express {
   // Initiate Multicaixa Express (Push App) or Multicaixa Reference payment
   app.post('/api/payments/mcx/initiate', async (req, res) => {
     try {
+      if (!MCX_FRAME_TOKEN && !MCX_SANDBOX_ENABLED) {
+        return res.status(503).json({
+          error: 'Pagamentos temporariamente indisponíveis. O gateway Multicaixa Express ainda não está configurado.',
+        });
+      }
+
       const body = req.body as Record<string, unknown>;
       const method =
         body?.method === 'mcx_reference' ? 'mcx_reference' : 'mcx_express';
@@ -1947,10 +1974,10 @@ export function createApiApp(): express.Express {
   // Sandbox confirmation / decline simulator (strictly disabled when live MCX_FRAME_TOKEN is configured)
   app.post('/api/payments/mcx/sandbox-action', async (req, res) => {
     try {
-      if (MCX_FRAME_TOKEN) {
+      if (IS_PRODUCTION_DEPLOYMENT || !MCX_SANDBOX_ENABLED) {
         return res
           .status(403)
-          .json({ error: 'Ação de simulação indisponível em modo de produção EMIS.' });
+          .json({ error: 'Simulação de pagamentos desactivada neste ambiente.' });
       }
 
       const body = req.body as Record<string, unknown>;
@@ -2036,7 +2063,7 @@ export function createApiApp(): express.Express {
       const status = String(body?.status || '').toUpperCase();
 
       const tx = await store.findTransactionByReference(reference);
-      if (tx) {
+      if (tx && tx.status === 'PENDING') {
         if (status === 'ACCEPTED' || status === 'PAID' || status === 'AUTHORIZED') {
           const paidAt = new Date().toISOString();
           const tickets = tx.tickets || mintTicketsForTransaction(tx);
