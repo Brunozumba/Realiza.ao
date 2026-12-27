@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { desc, eq, or } from 'drizzle-orm';
 import { ensureNeonSchema, getNeonDb, getNeonSql } from '../db/index.ts';
+import { INITIAL_EVENTS } from '../data/events.ts';
 import {
   adminAuditLogsTable,
   adminCredentialsTable,
@@ -246,6 +247,7 @@ export function createDataStore(initialMcxEntityCode: string) {
   const memAuditLogs: AdminAuditEntry[] = [];
   const memTransactions = new Map<string, StoredTransaction>();
   const memTicketCheckins = new Map<string, { transactionId: string; checkedInBy: string; checkedInAt: string }>();
+  const memInventoryReservations = new Map<string, Array<{ eventId: string; tierId: string; quantity: number; unitPriceKz: number }>>();
   const memPartners = new Map<string, PlatformPartner>(
     INITIAL_PARTNERS.map((p) => [p.id, p])
   );
@@ -285,6 +287,18 @@ export function createDataStore(initialMcxEntityCode: string) {
     if (!db) return null;
     try {
       await ensureNeonSchema(initialMcxEntityCode);
+      const sql = getNeonSql();
+      if (sql) {
+        for (const event of INITIAL_EVENTS) {
+          for (const tier of event.tiers) {
+            await sql`
+              INSERT INTO event_inventory (event_id, tier_id, price_kz, capacity, sold, reserved)
+              VALUES (${event.id}, ${tier.id}, ${tier.priceKz}, ${tier.capacity}, ${tier.sold}, 0)
+              ON CONFLICT (event_id, tier_id) DO NOTHING
+            `;
+          }
+        }
+      }
       if (!dbSeededShowcase) {
         dbSeededShowcase = true;
         const existingPartners = await db
@@ -1103,6 +1117,55 @@ export function createDataStore(initialMcxEntityCode: string) {
         }
       }
       return memCoupons.delete(code);
+    },
+
+    async reserveTicketInventory(
+      txId: string,
+      requested: Array<{ eventId: string; tierId: string; quantity: number }>
+    ): Promise<Array<{ eventId: string; tierId: string; quantity: number; unitPriceKz: number }>> {
+      const sql = getNeonSql();
+      if (sql) {
+        try {
+          const rows = await sql`
+            SELECT reserve_ticket_inventory(${txId}, ${JSON.stringify(requested)}::jsonb) AS items
+          `;
+          const result = rows[0]?.items;
+          if (!Array.isArray(result)) throw new Error('Resposta de reserva de inventário inválida.');
+          return result as Array<{ eventId: string; tierId: string; quantity: number; unitPriceKz: number }>;
+        } catch (error) {
+          console.error('DB reserveTicketInventory error:', error);
+          throw new Error('Stock indisponível ou não foi possível reservar os bilhetes.', { cause: error });
+        }
+      }
+
+      const result: Array<{ eventId: string; tierId: string; quantity: number; unitPriceKz: number }> = [];
+      for (const item of requested) {
+        const tier = INITIAL_EVENTS.find((event) => event.id === item.eventId)?.tiers.find((entry) => entry.id === item.tierId);
+        if (!tier || item.quantity < 1 || tier.sold + item.quantity > tier.capacity) {
+          throw new Error('INVENTORY_UNAVAILABLE');
+        }
+        result.push({ ...item, unitPriceKz: tier.priceKz });
+      }
+      memInventoryReservations.set(txId, result);
+      return result;
+    },
+
+    async releaseTicketInventory(txId: string): Promise<void> {
+      const sql = getNeonSql();
+      if (sql) {
+        await sql`SELECT release_ticket_inventory(${txId})`;
+        return;
+      }
+      memInventoryReservations.delete(txId);
+    },
+
+    async settleTicketInventory(txId: string): Promise<void> {
+      const sql = getNeonSql();
+      if (sql) {
+        await sql`SELECT settle_ticket_inventory(${txId})`;
+        return;
+      }
+      memInventoryReservations.delete(txId);
     },
 
     async createTransaction(tx: StoredTransaction): Promise<void> {
