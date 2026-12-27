@@ -1,4 +1,4 @@
-import crypto from './crypto.ts';
+import * as crypto from './crypto.ts';
 import { desc, eq, or } from 'drizzle-orm';
 import { ensureNeonSchema, getNeonDb, getNeonSql } from '../db/index.ts';
 import { INITIAL_EVENTS } from '../data/events.ts';
