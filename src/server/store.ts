@@ -1452,6 +1452,44 @@ export function createDataStore(initialMcxEntityCode: string) {
       return updated;
     },
 
+    async listTicketCheckins(limit = 100): Promise<Array<{
+      ticketCode: string;
+      checkedInBy: string;
+      checkedInAt: string;
+      holderName: string;
+      eventTitle: string;
+      tierName: string;
+    }>> {
+      await readyDb();
+      const sql = getNeonSql();
+      if (sql) {
+        const rows = await sql`
+          SELECT
+            checkin.ticket_code,
+            checkin.checked_in_by,
+            checkin.checked_in_at,
+            ticket.value->>'holderName' AS holder_name,
+            ticket.value->>'eventTitle' AS event_title,
+            ticket.value->>'tierName' AS tier_name
+          FROM ticket_checkins AS checkin
+          JOIN transactions AS tx ON tx.tx_id = checkin.transaction_id
+          CROSS JOIN LATERAL jsonb_array_elements(tx.tickets) AS ticket(value)
+          WHERE ticket.value->>'code' = checkin.ticket_code
+          ORDER BY checkin.checked_in_at DESC
+          LIMIT ${Math.max(1, Math.min(500, limit))}
+        `;
+        return rows.map((row) => ({
+          ticketCode: row.ticket_code,
+          checkedInBy: row.checked_in_by,
+          checkedInAt: row.checked_in_at,
+          holderName: row.holder_name || 'Desconhecido',
+          eventTitle: row.event_title || 'Evento',
+          tierName: row.tier_name || '—',
+        }));
+      }
+      return [];
+    },
+
     async checkInTicket(
       code: string,
       checkedInBy: string,
