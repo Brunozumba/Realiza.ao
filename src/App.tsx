@@ -622,92 +622,85 @@ export default function App() {
   const handleCheckIn = useCallback(
     async (rawCode: string) => {
       const normalized = rawCode.trim().toUpperCase();
-      const match = tickets.find((t) => t.code.toUpperCase() === normalized);
+      const token = userToken || adminToken;
       const scannedAt = new Date().toISOString();
 
-      if (!match) {
-        const log: CheckInLog = {
-          id: `log-${Date.now()}`,
-          ticketCode: normalized,
-          holderName: 'Desconhecido',
-          eventTitle: 'Código não localizado',
-          tierName: '—',
-          result: 'INVALID',
-          scannedAt,
-          note: 'Código não encontrado na base de bilhetes emitidos.',
-        };
-        setCheckInLogs((prev) => [log, ...prev].slice(0, 50));
+      if (!token) {
         return {
           result: 'INVALID' as const,
-          message: `O código "${normalized}" não corresponde a nenhum bilhete válido emitido nesta bilheteira.`,
+          message: 'Inicie sessão com uma conta da equipa autorizada para validar entradas.',
         };
       }
 
-      let signatureVerified = false;
       try {
         const res = await fetch('/api/tickets/verify', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: match.code, signature: match.signature }),
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ code: normalized }),
         });
-        if (res.ok) {
-          const data = (await res.json()) as { signatureValid?: boolean };
-          signatureVerified = Boolean(data.signatureValid);
-        }
-      } catch {
-        signatureVerified = false;
-      }
+        const data = (await res.json()) as {
+          result?: 'VALID' | 'ALREADY_USED' | 'INVALID';
+          reason?: string;
+          signatureVerified?: boolean;
+          checkedInAt?: string;
+          ticket?: IssuedTicket;
+        };
 
-      if (match.checkedIn) {
+        const result = data.result || 'INVALID';
+        const serverTicket = data.ticket;
+        if (serverTicket) {
+          setTickets((prev) => {
+            const exists = prev.some((ticket) => ticket.code === serverTicket.code);
+            return exists
+              ? prev.map((ticket) => ticket.code === serverTicket.code ? serverTicket : ticket)
+              : [serverTicket, ...prev];
+          });
+        }
+
         const log: CheckInLog = {
           id: `log-${Date.now()}`,
-          ticketCode: match.code,
-          holderName: match.holderName,
-          eventTitle: match.eventTitle,
-          tierName: match.tierName,
-          result: 'ALREADY_USED',
-          scannedAt,
-          note: 'Tentativa de entrada duplicada.',
+          ticketCode: normalized,
+          holderName: serverTicket?.holderName || 'Desconhecido',
+          eventTitle: serverTicket?.eventTitle || 'Código não localizado',
+          tierName: serverTicket?.tierName || '—',
+          result,
+          scannedAt: data.checkedInAt || scannedAt,
+          note: data.reason || 'Validação processada pelo servidor.',
         };
         setCheckInLogs((prev) => [log, ...prev].slice(0, 50));
+
+        if (!res.ok && result === 'INVALID') {
+          return {
+            result: 'INVALID' as const,
+            message: data.reason || 'Bilhete inválido ou não autorizado.',
+            signatureVerified: Boolean(data.signatureVerified),
+            ticket: serverTicket,
+          };
+        }
+
         return {
-          result: 'ALREADY_USED' as const,
-          message:
-            'Este bilhete já foi validado anteriormente. Entrada bloqueada para evitar duplicação.',
-          signatureVerified,
-          ticket: match,
+          result,
+          message: data.reason || (
+            result === 'VALID'
+              ? 'Entrada autorizada e registada.'
+              : result === 'ALREADY_USED'
+                ? 'Este bilhete já foi utilizado. Entrada bloqueada.'
+                : 'Bilhete inválido.'
+          ),
+          signatureVerified: Boolean(data.signatureVerified),
+          ticket: serverTicket,
+        };
+      } catch {
+        return {
+          result: 'INVALID' as const,
+          message: 'Não foi possível contactar o servidor. A entrada não foi autorizada.',
         };
       }
-
-      const updatedTicket: IssuedTicket = {
-        ...match,
-        checkedIn: true,
-        checkedInAt: scannedAt,
-      };
-      setTickets((prev) =>
-        prev.map((t) => (t.id === match.id ? updatedTicket : t))
-      );
-
-      const log: CheckInLog = {
-        id: `log-${Date.now()}`,
-        ticketCode: match.code,
-        holderName: match.holderName,
-        eventTitle: match.eventTitle,
-        tierName: match.tierName,
-        result: 'VALID',
-        scannedAt,
-        note: 'Entrada autorizada.',
-      };
-      setCheckInLogs((prev) => [log, ...prev].slice(0, 50));
-
-      return {
-        result: 'VALID' as const,
-        message: `Entrada confirmada para ${match.holderName} (${match.tierName}).`,
-        signatureVerified,
-        ticket: updatedTicket,
-      };
     },
-    [tickets]
+    [userToken, adminToken]
   );
 
   const handleCreateEvent = (newEvent: TicketEvent) => {
