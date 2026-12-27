@@ -23,6 +23,7 @@ import type {
   UserAccountStatus,
   UserRole,
   TicketEvent,
+  PromoCampaign,
 } from '../types.ts';
 import { sanitizePermissionsList } from '../utils/rbac.ts';
 
@@ -250,6 +251,7 @@ export function createDataStore(initialMcxEntityCode: string) {
   const memTicketCheckins = new Map<string, { transactionId: string; checkedInBy: string; checkedInAt: string }>();
   const memInventoryReservations = new Map<string, Array<{ eventId: string; tierId: string; quantity: number; unitPriceKz: number }>>();
   const memEvents = new Map<string, TicketEvent>(INITIAL_EVENTS.map((event) => [event.id, event]));
+  const memCampaigns = new Map<string, PromoCampaign>();
   const memPartners = new Map<string, PlatformPartner>(
     INITIAL_PARTNERS.map((p) => [p.id, p])
   );
@@ -1127,6 +1129,41 @@ export function createDataStore(initialMcxEntityCode: string) {
         }
       }
       return memCoupons.delete(code);
+    },
+
+    async listCampaigns(): Promise<PromoCampaign[]> {
+      await readyDb();
+      const sql = getNeonSql();
+      if (sql) {
+        const rows = await sql`SELECT payload FROM promo_campaigns ORDER BY updated_at DESC`;
+        return rows.map((row) => row.payload as PromoCampaign);
+      }
+      return Array.from(memCampaigns.values());
+    },
+
+    async upsertCampaign(campaign: PromoCampaign): Promise<void> {
+      await readyDb();
+      const sql = getNeonSql();
+      if (sql) {
+        await sql`
+          INSERT INTO promo_campaigns (id, payload, active, created_at, updated_at)
+          VALUES (${campaign.id}, ${JSON.stringify(campaign)}::jsonb, ${campaign.active}, ${campaign.createdAt}, now()::text)
+          ON CONFLICT (id) DO UPDATE
+          SET payload = EXCLUDED.payload, active = EXCLUDED.active, updated_at = EXCLUDED.updated_at
+        `;
+        return;
+      }
+      memCampaigns.set(campaign.id, campaign);
+    },
+
+    async deleteCampaign(campaignId: string): Promise<boolean> {
+      await readyDb();
+      const sql = getNeonSql();
+      if (sql) {
+        const rows = await sql`DELETE FROM promo_campaigns WHERE id = ${campaignId} RETURNING id`;
+        return rows.length > 0;
+      }
+      return memCampaigns.delete(campaignId);
     },
 
     async listEvents(): Promise<TicketEvent[]> {
