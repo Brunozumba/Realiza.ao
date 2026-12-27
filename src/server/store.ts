@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { desc, eq, or } from 'drizzle-orm';
-import { ensureNeonSchema, getNeonDb } from '../db/index.ts';
+import { ensureNeonSchema, getNeonDb, getNeonSql } from '../db/index.ts';
 import {
   adminAuditLogsTable,
   adminCredentialsTable,
@@ -245,6 +245,7 @@ export function createDataStore(initialMcxEntityCode: string) {
   const memRevokedTokens = new Set<string>();
   const memAuditLogs: AdminAuditEntry[] = [];
   const memTransactions = new Map<string, StoredTransaction>();
+  const memTicketCheckins = new Map<string, { transactionId: string; checkedInBy: string; checkedInAt: string }>();
   const memPartners = new Map<string, PlatformPartner>(
     INITIAL_PARTNERS.map((p) => [p.id, p])
   );
@@ -1225,6 +1226,87 @@ export function createDataStore(initialMcxEntityCode: string) {
       const updated: StoredTransaction = { ...existing, ...patch };
       memTransactions.set(txId, updated);
       return updated;
+    },
+
+    async checkInTicket(
+      code: string,
+      checkedInBy: string,
+      verifySignature: (ticketCode: string, signature: string) => boolean
+    ): Promise<{ status: 'NOT_FOUND' | 'INVALID_SIGNATURE' | 'ALREADY_USED' | 'CHECKED_IN'; ticket?: StoredSignedTicket; checkedInAt?: string }> {
+      const dbSql = getNeonSql();
+      if (dbSql) {
+        try {
+          const matches = await dbSql`
+            SELECT tx_id, tickets
+            FROM transactions
+            WHERE status = 'AUTHORIZED'
+              AND tickets IS NOT NULL
+              AND EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(tickets) AS entry(value)
+                WHERE entry.value->>'code' = ${code}
+              )
+            LIMIT 1
+          `;
+          const row = matches[0] as { tx_id: string; tickets: StoredSignedTicket[] } | undefined;
+          if (!row || !Array.isArray(row.tickets)) return { status: 'NOT_FOUND' };
+          const ticket = row.tickets.find((entry) => entry.code === code);
+          if (!ticket) return { status: 'NOT_FOUND' };
+          if (!verifySignature(ticket.code, ticket.signature)) return { status: 'INVALID_SIGNATURE', ticket };
+          if (ticket.checkedIn) return { status: 'ALREADY_USED', ticket };
+
+          const checkedInAt = new Date().toISOString();
+          const inserted = await dbSql`
+            INSERT INTO ticket_checkins (ticket_code, transaction_id, checked_in_by, checked_in_at)
+            VALUES (${code}, ${row.tx_id}, ${checkedInBy}, ${checkedInAt})
+            ON CONFLICT (ticket_code) DO NOTHING
+            RETURNING ticket_code
+          `;
+          if (inserted.length === 0) return { status: 'ALREADY_USED', ticket };
+
+          await dbSql`
+            UPDATE transactions
+            SET tickets = (
+              SELECT COALESCE(
+                jsonb_agg(
+                  CASE
+                    WHEN entry.value->>'code' = ${code}
+                    THEN jsonb_set(entry.value, '{checkedIn}', 'true'::jsonb, true)
+                    ELSE entry.value
+                  END
+                ),
+                '[]'::jsonb
+              )
+              FROM jsonb_array_elements(tickets) AS entry(value)
+            )
+            WHERE tx_id = ${row.tx_id}
+          `;
+          return {
+            status: 'CHECKED_IN',
+            ticket: { ...ticket, checkedIn: true, checkedInAt },
+            checkedInAt,
+          };
+        } catch (error) {
+          console.error('DB checkInTicket error:', error);
+          throw new Error('Não foi possível registar a entrada na base de dados.', { cause: error });
+        }
+      }
+
+      for (const tx of memTransactions.values()) {
+        const ticket = tx.tickets?.find((entry) => entry.code === code);
+        if (!ticket || tx.status !== 'AUTHORIZED') continue;
+        if (!verifySignature(ticket.code, ticket.signature)) return { status: 'INVALID_SIGNATURE', ticket };
+        if (ticket.checkedIn || memTicketCheckins.has(code)) return { status: 'ALREADY_USED', ticket };
+        const checkedInAt = new Date().toISOString();
+        memTicketCheckins.set(code, { transactionId: tx.txId, checkedInBy, checkedInAt });
+        const updatedTicket = { ...ticket, checkedIn: true, checkedInAt };
+        memTransactions.set(tx.txId, {
+          ...tx,
+          tickets: tx.tickets?.map((entry) => entry.code === code ? updatedTicket : entry),
+        });
+        return { status: 'CHECKED_IN', ticket: updatedTicket, checkedInAt };
+      }
+      return { status: 'NOT_FOUND' };
     },
 
     async listTransactions(): Promise<StoredTransaction[]> {
