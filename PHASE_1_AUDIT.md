@@ -158,3 +158,6 @@ A Fase 1 continua aberta. Não fazer merge para `main`, não activar pagamentos 
 - `tests/api.test.ts` cobre health/readiness, catálogo público de eventos, campanhas activas, bloqueio de pagamento sem gateway e autenticação obrigatória no check-in.
 - Workflow CI passa a executar `npm test` além da auditoria de dependências, TypeScript e build.
 - Estes são testes smoke com armazenamento em memória; não substituem testes integrados com Neon, concorrência real, EMIS ou scanners em dispositivos.
+
+
+- GitHub Actions run `52114381657`: Dependency audit, TypeScript, API smoke tests e build de produção passaram todos.
