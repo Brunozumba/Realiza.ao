@@ -32,6 +32,7 @@ const INITIAL_MCX_ENTITY_CODE = /^\d{5}$/.test(process.env.MCX_ENTITY_CODE || ''
   : '00741';
 
 const DEPLOYMENT_ENV = (process.env.VERCEL_ENV || '').trim().toLowerCase();
+const IS_VERCEL_DEPLOYMENT = process.env.VERCEL === '1';
 const IS_PRODUCTION_DEPLOYMENT = DEPLOYMENT_ENV
   ? DEPLOYMENT_ENV === 'production'
   : process.env.NODE_ENV === 'production';
@@ -40,7 +41,7 @@ const MCX_SANDBOX_ENABLED =
 
 const TICKET_SIGNING_SECRET =
   (process.env.TICKET_SIGNING_SECRET || '').trim() ||
-  (!IS_PRODUCTION_DEPLOYMENT ? crypto.randomBytes(32).toString('hex') : '');
+  (!IS_VERCEL_DEPLOYMENT ? crypto.randomBytes(32).toString('hex') : '');
 
 const AUTH_SESSION_SECRET =
   (process.env.AUTH_SESSION_SECRET || '').trim() ||
@@ -312,16 +313,18 @@ function sanitizeShortString(value: unknown, maxLen: number): string {
 const store = createDataStore(INITIAL_MCX_ENTITY_CODE);
 
 export function createApiApp(): express.Express {
-  if (IS_PRODUCTION_DEPLOYMENT) {
+  if (IS_VERCEL_DEPLOYMENT) {
     const missing: string[] = [];
     if (!isNeonConfigured()) missing.push('DATABASE_URL');
     if (Buffer.byteLength(AUTH_SESSION_SECRET, 'utf8') < 32) missing.push('AUTH_SESSION_SECRET (mínimo 32 bytes)');
     if (Buffer.byteLength(TICKET_SIGNING_SECRET, 'utf8') < 32) missing.push('TICKET_SIGNING_SECRET (mínimo 32 bytes)');
-    if (!MCX_FRAME_TOKEN) missing.push('MCX_FRAME_TOKEN');
-    if (!MCX_CALLBACK_SECRET) missing.push('MCX_CALLBACK_SECRET');
-    if (!process.env.APP_URL || !/^https:\/\//i.test(process.env.APP_URL.trim())) missing.push('APP_URL (HTTPS)');
+    if (IS_PRODUCTION_DEPLOYMENT) {
+      if (!MCX_FRAME_TOKEN) missing.push('MCX_FRAME_TOKEN');
+      if (!MCX_CALLBACK_SECRET) missing.push('MCX_CALLBACK_SECRET');
+      if (!process.env.APP_URL || !/^https:\/\//i.test(process.env.APP_URL.trim())) missing.push('APP_URL (HTTPS)');
+    }
     if (missing.length > 0) {
-      throw new Error(`Configuração de produção incompleta: ${missing.join(', ')}`);
+      throw new Error(`Configuração Vercel incompleta: ${missing.join(', ')}`);
     }
   }
 
