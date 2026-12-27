@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { StoredLineItem, StoredSignedTicket } from '../db/schema.ts';
 import { isNeonConfigured } from '../db/index.ts';
-import type { TicketEvent } from '../types.ts';
+import type { TicketEvent, PromoCampaign } from '../types.ts';
 import {
   createDataStore,
   type CouponRecord,
@@ -311,6 +311,38 @@ function sanitizeShortString(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
+function normalizePromoCampaign(raw: unknown): PromoCampaign | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const input = raw as Record<string, unknown>;
+  const kinds = ['banner', 'flyer', 'popup', 'ticker', 'floating_card'];
+  const screens = ['all', 'home', 'event_detail', 'agenda_ofertas', 'user_dashboard'];
+  const behaviors = ['slide', 'fade', 'stretch', 'float', 'zoom'];
+  const tones = ['orange', 'dark', 'blue'];
+  const title = sanitizeShortString(input.title, 240);
+  const id = sanitizeShortString(input.id, 80);
+  if (!id || title.length < 3 || !kinds.includes(String(input.kind)) ||
+      !screens.includes(String(input.targetScreen)) || !behaviors.includes(String(input.behavior)) ||
+      !tones.includes(String(input.accentTone))) return null;
+  const imageUrl = sanitizeSafeImageInput(input.imageUrl);
+  const externalUrl = sanitizeSafeHttpUrl(input.externalUrl);
+  return {
+    id,
+    title,
+    subtitle: sanitizeShortString(input.subtitle, 400),
+    ctaLabel: sanitizeShortString(input.ctaLabel, 80),
+    targetEventId: sanitizeShortString(input.targetEventId, 60) || undefined,
+    externalUrl,
+    imageUrl,
+    kind: input.kind as PromoCampaign['kind'],
+    targetScreen: input.targetScreen as PromoCampaign['targetScreen'],
+    behavior: input.behavior as PromoCampaign['behavior'],
+    accentTone: input.accentTone as PromoCampaign['accentTone'],
+    autoHideSeconds: Math.max(0, Math.min(3600, Number(input.autoHideSeconds) || 0)),
+    active: Boolean(input.active),
+    createdAt: sanitizeShortString(input.createdAt, 40) || new Date().toISOString(),
+  };
+}
+
 function normalizeTicketEvent(raw: unknown): TicketEvent | null {
   if (!raw || typeof raw !== 'object') return null;
   const input = raw as Record<string, unknown>;
@@ -576,6 +608,68 @@ export function createApiApp(): express.Express {
   // Healthcheck endpoint for Vercel & uptime probes
   app.get('/api/health', (_req, res) => {
     return res.json({ ok: true, service: 'realiza.ao' });
+  });
+
+  app.get('/api/campaigns', async (_req, res) => {
+    try {
+      const campaigns = await store.listCampaigns();
+      return res.json({ campaigns: campaigns.filter((campaign) => campaign.active) });
+    } catch (error) {
+      console.error('List campaigns error:', error);
+      return res.status(500).json({ error: 'Não foi possível carregar campanhas.' });
+    }
+  });
+
+  app.get('/api/admin/campaigns', requireAccess('manage_campaigns'), async (_req, res) => {
+    try {
+      return res.json({ campaigns: await store.listCampaigns() });
+    } catch (error) {
+      console.error('Admin list campaigns error:', error);
+      return res.status(500).json({ error: 'Não foi possível carregar campanhas.' });
+    }
+  });
+
+  app.post('/api/admin/campaigns', requireAccess('manage_campaigns'), async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const campaign = normalizePromoCampaign((req.body as Record<string, unknown>)?.campaign);
+      if (!campaign) return res.status(400).json({ error: 'Dados da campanha inválidos.' });
+      await store.upsertCampaign(campaign);
+      await store.recordAudit(actor.email, 'Criou campanha promocional', campaign.title);
+      return res.status(201).json({ campaign });
+    } catch (error) {
+      console.error('Create campaign error:', error);
+      return res.status(500).json({ error: 'Não foi possível guardar a campanha.' });
+    }
+  });
+
+  app.patch('/api/admin/campaigns/:campaignId', requireAccess('manage_campaigns'), async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const campaignId = sanitizeShortString(req.params.campaignId, 80);
+      const campaign = normalizePromoCampaign((req.body as Record<string, unknown>)?.campaign);
+      if (!campaign || campaign.id !== campaignId) return res.status(400).json({ error: 'Dados da campanha inválidos.' });
+      await store.upsertCampaign(campaign);
+      await store.recordAudit(actor.email, 'Actualizou campanha promocional', campaign.title);
+      return res.json({ campaign });
+    } catch (error) {
+      console.error('Update campaign error:', error);
+      return res.status(500).json({ error: 'Não foi possível actualizar a campanha.' });
+    }
+  });
+
+  app.delete('/api/admin/campaigns/:campaignId', requireAccess('manage_campaigns'), async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const campaignId = sanitizeShortString(req.params.campaignId, 80);
+      const deleted = await store.deleteCampaign(campaignId);
+      if (!deleted) return res.status(404).json({ error: 'Campanha não encontrada.' });
+      await store.recordAudit(actor.email, 'Removeu campanha promocional', campaignId);
+      return res.json({ deleted: true, campaignId });
+    } catch (error) {
+      console.error('Delete campaign error:', error);
+      return res.status(500).json({ error: 'Não foi possível remover a campanha.' });
+    }
   });
 
   // Public, database-backed event catalogue.
