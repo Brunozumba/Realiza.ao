@@ -130,9 +130,16 @@ Nenhuma fase seguinte deve começar enquanto existir qualquer caixa por marcar n
 6. Não foi executado teste funcional de compra sandbox, concorrência de stock, callback EMIS ou QR em ambiente Vercel porque não há deployment activo.
 7. Integração EMIS real continua sem credenciais oficiais `MCX_FRAME_TOKEN` e `MCX_CALLBACK_SECRET`; não é possível validar liquidação real.
 8. Produção exige definir `ADMIN_EMAIL`, `ADMIN_PASSCODE` (mínimo 16 caracteres), credenciais EMIS e `APP_URL` definitivo na Vercel.
-9. Auditoria completa de dependências e testes automatizados de API ainda não foram concluídos.
+9. Auditoria de dependências concluída sem vulnerabilidades (0 info/low/moderate/high/critical após remover Drizzle Kit não utilizado); faltam testes automatizados de API e cenários de integração.
 10. Deploy de preview/produção está bloqueado pelo limite diário de deployments da Vercel; a última tentativa devolveu `api-deployments-free-per-day` e `retryAfter=86400`.
 
 ### Regra de conclusão
 
 A Fase 1 continua aberta. Não fazer merge para `main`, não activar pagamentos reais e não iniciar qualquer fase seguinte até fechar todos os pontos acima e executar os testes funcionais num deployment protegido.
+
+
+### Validação de qualidade adicional
+
+- GitHub Actions run `52113810521`: Dependency security audit, TypeScript e build passaram.
+- Auditoria npm: zero vulnerabilidades reportadas após remoção de `drizzle-kit` e respectivo ficheiro de configuração, que não eram usados pelo runtime.
+- Histórico de check-in: consulta persistente via Neon e endpoint autenticado adicionados; a UI carrega os registos quando a equipa inicia sessão. A validação end-to-end depende de deployment, ainda bloqueado pela quota Vercel.
