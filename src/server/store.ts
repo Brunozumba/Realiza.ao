@@ -1134,8 +1134,23 @@ export function createDataStore(initialMcxEntityCode: string) {
       const sql = getNeonSql();
       if (sql) {
         try {
-          const rows = await sql`SELECT payload FROM event_records ORDER BY updated_at DESC`;
-          return rows.map((row) => row.payload as TicketEvent);
+          const [rows, inventory] = await Promise.all([
+            sql`SELECT payload FROM event_records ORDER BY updated_at DESC`,
+            sql`SELECT event_id, tier_id, sold FROM event_inventory`,
+          ]);
+          const soldByTier = new Map(
+            inventory.map((row) => [`${row.event_id}:${row.tier_id}`, Number(row.sold) || 0])
+          );
+          return rows.map((row) => {
+            const event = row.payload as TicketEvent;
+            return {
+              ...event,
+              tiers: event.tiers.map((tier) => ({
+                ...tier,
+                sold: soldByTier.get(`${event.id}:${tier.id}`) ?? tier.sold,
+              })),
+            };
+          });
         } catch (error) {
           console.error('DB listEvents error:', error);
           throw new Error('Não foi possível carregar o catálogo de eventos.', { cause: error });
@@ -1149,8 +1164,20 @@ export function createDataStore(initialMcxEntityCode: string) {
       const sql = getNeonSql();
       if (sql) {
         try {
-          const rows = await sql`SELECT payload FROM event_records WHERE id = ${eventId} LIMIT 1`;
-          return rows[0] ? rows[0].payload as TicketEvent : null;
+          const [rows, inventory] = await Promise.all([
+            sql`SELECT payload FROM event_records WHERE id = ${eventId} LIMIT 1`,
+            sql`SELECT tier_id, sold FROM event_inventory WHERE event_id = ${eventId}`,
+          ]);
+          if (!rows[0]) return null;
+          const event = rows[0].payload as TicketEvent;
+          const soldByTier = new Map(inventory.map((row) => [row.tier_id, Number(row.sold) || 0]));
+          return {
+            ...event,
+            tiers: event.tiers.map((tier) => ({
+              ...tier,
+              sold: soldByTier.get(tier.id) ?? tier.sold,
+            })),
+          };
         } catch (error) {
           console.error('DB getEventById error:', error);
           throw new Error('Não foi possível consultar o evento.', { cause: error });
