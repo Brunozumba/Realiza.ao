@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { StoredLineItem, StoredSignedTicket } from '../db/schema.ts';
 import { isNeonConfigured } from '../db/index.ts';
-import { INITIAL_EVENTS } from '../data/events.ts';
+import type { TicketEvent } from '../types.ts';
 import {
   createDataStore,
   type CouponRecord,
@@ -311,6 +311,70 @@ function sanitizeShortString(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen);
 }
 
+function normalizeTicketEvent(raw: unknown): TicketEvent | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const input = raw as Record<string, unknown>;
+  const category = input.category;
+  const validCategories = ['Música', 'Festivais', 'Teatro & Cultura', 'Conferências', 'Desporto'];
+  const tiersRaw = Array.isArray(input.tiers) ? input.tiers : [];
+  if (!validCategories.includes(String(category)) || tiersRaw.length < 1 || tiersRaw.length > 20) return null;
+
+  const tiers = [];
+  for (const rawTier of tiersRaw) {
+    if (!rawTier || typeof rawTier !== 'object') return null;
+    const tier = rawTier as Record<string, unknown>;
+    const priceKz = Number(tier.priceKz);
+    const capacity = Number(tier.capacity);
+    const id = sanitizeShortString(tier.id, 60);
+    const name = sanitizeShortString(tier.name, 80);
+    if (!id || !name || !Number.isInteger(priceKz) || priceKz < 500 || priceKz > 5_000_000 ||
+        !Number.isInteger(capacity) || capacity < 1 || capacity > 1_000_000) return null;
+    tiers.push({
+      id,
+      name,
+      description: sanitizeShortString(tier.description, 500),
+      priceKz,
+      capacity,
+      sold: 0,
+      perks: Array.isArray(tier.perks)
+        ? tier.perks.filter((item): item is string => typeof item === 'string').slice(0, 20).map((item) => item.slice(0, 120))
+        : [],
+      ...(Number.isFinite(Number(tier.previousPriceKz)) ? { previousPriceKz: Number(tier.previousPriceKz) } : {}),
+      ...(typeof tier.ticketBannerUrl === 'string' ? { ticketBannerUrl: sanitizeSafeImageInput(tier.ticketBannerUrl) } : {}),
+    });
+  }
+
+  const id = sanitizeShortString(input.id, 60);
+  const slug = sanitizeShortString(input.slug, 100).toLowerCase();
+  const title = sanitizeShortString(input.title, 140);
+  const imageUrl = sanitizeSafeImageInput(input.imageUrl);
+  if (!id || !slug || !/^[a-z0-9-]+$/.test(slug) || title.length < 3 || !imageUrl) return null;
+
+  return {
+    id,
+    slug,
+    title,
+    subtitle: sanitizeShortString(input.subtitle, 240),
+    category: category as TicketEvent['category'],
+    dateLabel: sanitizeShortString(input.dateLabel, 80),
+    isoDate: sanitizeShortString(input.isoDate, 20),
+    timeLabel: sanitizeShortString(input.timeLabel, 80),
+    doorsOpen: sanitizeShortString(input.doorsOpen, 40),
+    venue: sanitizeShortString(input.venue, 140),
+    city: sanitizeShortString(input.city, 80),
+    organizer: sanitizeShortString(input.organizer, 120),
+    imageUrl,
+    bannerUrl: sanitizeSafeImageInput(input.bannerUrl),
+    featured: Boolean(input.featured),
+    ageRating: sanitizeShortString(input.ageRating, 30),
+    description: sanitizeShortString(input.description, 4000),
+    highlights: Array.isArray(input.highlights)
+      ? input.highlights.filter((item): item is string => typeof item === 'string').slice(0, 30).map((item) => item.slice(0, 300))
+      : [],
+    tiers,
+  };
+}
+
 const store = createDataStore(INITIAL_MCX_ENTITY_CODE);
 
 export function createApiApp(): express.Express {
@@ -512,6 +576,94 @@ export function createApiApp(): express.Express {
   // Healthcheck endpoint for Vercel & uptime probes
   app.get('/api/health', (_req, res) => {
     return res.json({ ok: true, service: 'realiza.ao' });
+  });
+
+  // Public, database-backed event catalogue.
+  app.get('/api/events', async (_req, res) => {
+    try {
+      return res.json({ events: await store.listEvents() });
+    } catch (error) {
+      console.error('List events error:', error);
+      return res.status(500).json({ error: 'Não foi possível carregar os eventos.' });
+    }
+  });
+
+  // Organizers can manage only events they own; staff/admin need manage_events permission.
+  app.post('/api/events', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const canManageAll = hasAdminPanelAccess(actor.role) &&
+        hasPermission(actor.role, actor.permissions, 'manage_events');
+      if (!canManageAll && actor.role !== 'organizer') {
+        return res.status(403).json({ error: 'Apenas organizadores e equipa autorizada podem criar eventos.' });
+      }
+      const body = req.body as Record<string, unknown>;
+      const event = normalizeTicketEvent(body?.event);
+      if (!event) return res.status(400).json({ error: 'Dados do evento inválidos.' });
+      const saved = await store.saveEvent(event, actor.id, canManageAll);
+      await store.recordAudit(actor.email, 'Criou evento', saved.title);
+      return res.status(201).json({ event: saved });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'FORBIDDEN_EVENT_OWNER') {
+        return res.status(403).json({ error: 'Não tem permissão para alterar este evento.' });
+      }
+      if (error instanceof Error && error.message === 'CAPACITY_BELOW_SOLD_OR_RESERVED') {
+        return res.status(409).json({ error: 'A capacidade não pode ser inferior aos bilhetes vendidos ou reservados.' });
+      }
+      console.error('Create event error:', error);
+      return res.status(500).json({ error: 'Não foi possível guardar o evento.' });
+    }
+  });
+
+  app.patch('/api/events/:eventId', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const canManageAll = hasAdminPanelAccess(actor.role) &&
+        hasPermission(actor.role, actor.permissions, 'manage_events');
+      if (!canManageAll && actor.role !== 'organizer') {
+        return res.status(403).json({ error: 'Apenas organizadores e equipa autorizada podem editar eventos.' });
+      }
+      const eventId = sanitizeShortString(req.params.eventId, 60);
+      const event = normalizeTicketEvent((req.body as Record<string, unknown>)?.event);
+      if (!event || event.id !== eventId) return res.status(400).json({ error: 'Dados do evento inválidos.' });
+      const saved = await store.saveEvent(event, actor.id, canManageAll);
+      await store.recordAudit(actor.email, 'Actualizou evento', saved.title);
+      return res.json({ event: saved });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'FORBIDDEN_EVENT_OWNER') {
+        return res.status(403).json({ error: 'Não tem permissão para alterar este evento.' });
+      }
+      if (error instanceof Error && error.message === 'CAPACITY_BELOW_SOLD_OR_RESERVED') {
+        return res.status(409).json({ error: 'A capacidade não pode ser inferior aos bilhetes vendidos ou reservados.' });
+      }
+      console.error('Update event error:', error);
+      return res.status(500).json({ error: 'Não foi possível actualizar o evento.' });
+    }
+  });
+
+  app.delete('/api/events/:eventId', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const canManageAll = hasAdminPanelAccess(actor.role) &&
+        hasPermission(actor.role, actor.permissions, 'manage_events');
+      if (!canManageAll && actor.role !== 'organizer') {
+        return res.status(403).json({ error: 'Apenas organizadores e equipa autorizada podem remover eventos.' });
+      }
+      const eventId = sanitizeShortString(req.params.eventId, 60);
+      const deleted = await store.deleteEvent(eventId, actor.id, canManageAll);
+      if (!deleted) return res.status(404).json({ error: 'Evento não encontrado.' });
+      await store.recordAudit(actor.email, 'Removeu evento', eventId);
+      return res.json({ deleted: true, eventId });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'FORBIDDEN_EVENT_OWNER') {
+        return res.status(403).json({ error: 'Não tem permissão para remover este evento.' });
+      }
+      if (error instanceof Error && error.message === 'EVENT_HAS_TICKETS') {
+        return res.status(409).json({ error: 'Este evento já tem bilhetes vendidos ou reservados e não pode ser removido.' });
+      }
+      console.error('Delete event error:', error);
+      return res.status(500).json({ error: 'Não foi possível remover o evento.' });
+    }
   });
 
   // Public showcase endpoint for Partners, Sponsors, Supporters, Client Companies & Testimonials
@@ -1852,7 +2004,7 @@ export function createApiApp(): express.Express {
 
         const eventId = sanitizeShortString(entry.eventId, 60);
         const tierId = sanitizeShortString(entry.tierId, 60);
-        const catalogEvent = INITIAL_EVENTS.find((event) => event.id === eventId);
+        const catalogEvent = await store.getEventById(eventId);
         const catalogTier = catalogEvent?.tiers.find((tier) => tier.id === tierId);
         if (!catalogEvent || !catalogTier) {
           return res.status(409).json({
