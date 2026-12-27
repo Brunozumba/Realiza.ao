@@ -320,6 +320,7 @@ export function createApiApp(): express.Express {
     if (Buffer.byteLength(AUTH_SESSION_SECRET, 'utf8') < 32) missing.push('AUTH_SESSION_SECRET (mínimo 32 bytes)');
     if (Buffer.byteLength(TICKET_SIGNING_SECRET, 'utf8') < 32) missing.push('TICKET_SIGNING_SECRET (mínimo 32 bytes)');
     if (IS_PRODUCTION_DEPLOYMENT) {
+      if (!ENV_ADMIN_PASSCODE || ENV_ADMIN_PASSCODE.length < 16) missing.push('ADMIN_PASSCODE (mínimo 16 caracteres)');
       if (!MCX_FRAME_TOKEN) missing.push('MCX_FRAME_TOKEN');
       if (!MCX_CALLBACK_SECRET) missing.push('MCX_CALLBACK_SECRET');
       if (!process.env.APP_URL || !/^https:\/\//i.test(process.env.APP_URL.trim())) missing.push('APP_URL (HTTPS)');
