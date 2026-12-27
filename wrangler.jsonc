@@ -16,8 +16,8 @@
   },
   "previews": {
     "vars": {
-      "NODE_ENV": "production",
-      "REALIZA_RUNTIME": "cloudflare-worker"
+      "NODE_ENV": "development",
+      "REALIZA_RUNTIME": "cloudflare-worker-preview"
     }
   },
   "observability": {
