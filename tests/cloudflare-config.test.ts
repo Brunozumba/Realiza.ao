@@ -49,3 +49,9 @@ test('API and store do not import Node crypto directly', async () => {
   assert.match(cryptoSource, /@noble\/hashes/);
   assert.doesNotMatch(appSource + storeSource + cryptoSource, /from ['"]node:crypto['"]/);
 });
+
+
+test('deployment API entry does not load dotenv or Node filesystem modules', async () => {
+  const appSource = await readFile(new URL('../src/server/app.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(appSource, /dotenv|node:fs|node:path/);
+});
