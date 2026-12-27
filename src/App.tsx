@@ -779,6 +779,16 @@ export default function App() {
   const handleUserAuthenticated = (token: string, user: AuthUser) => {
     setUserToken(token);
     setCurrentUser(user);
+    if (user.role === 'organizer') {
+      fetch('/api/tickets/checkins', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { logs?: CheckInLog[] } | null) => {
+          if (Array.isArray(data?.logs)) setCheckInLogs(data.logs);
+        })
+        .catch(() => {});
+    }
     if (hasAdminPanelAccess(user.role)) {
       fetch('/api/admin/campaigns', {
         headers: { Authorization: `Bearer ${token}` },
