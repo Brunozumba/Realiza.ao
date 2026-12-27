@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "realiza-ao-app",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*"]
+  },
+  "vars": {
+    "NODE_ENV": "production",
+    "REALIZA_RUNTIME": "cloudflare-worker"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
