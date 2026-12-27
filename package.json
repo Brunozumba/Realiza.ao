@@ -10,7 +10,10 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "dev:cloudflare": "npm run build && npx wrangler dev",
+    "deploy:cloudflare": "npm run build && npx wrangler deploy",
+    "cloudflare:dry-run": "npm run build && npx wrangler deploy --dry-run"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
