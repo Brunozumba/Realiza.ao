@@ -2408,10 +2408,12 @@ export function createApiApp(): express.Express {
   app.get('/api/tickets/checkins', requireUser, async (req, res) => {
     try {
       const actor = (req as express.Request & { actor: ResolvedActor }).actor;
-      if (!['staff', 'admin', 'super_admin'].includes(actor.role)) {
-        return res.status(403).json({ error: 'Acesso restrito à equipa autorizada.' });
+      const canManageAll = hasAdminPanelAccess(actor.role) &&
+        hasPermission(actor.role, actor.permissions, 'manage_events');
+      if (!canManageAll && actor.role !== 'organizer') {
+        return res.status(403).json({ error: 'Acesso restrito a organizadores e equipa autorizada.' });
       }
-      const logs = await store.listTicketCheckins(200);
+      const logs = await store.listTicketCheckins(200, actor.id, canManageAll);
       return res.json({
         logs: logs.map((entry) => ({
           id: entry.ticketCode,
@@ -2434,11 +2436,13 @@ export function createApiApp(): express.Express {
   app.post('/api/tickets/verify', requireUser, async (req, res) => {
     try {
       const actor = (req as express.Request & { actor: ResolvedActor }).actor;
-      if (!['staff', 'admin', 'super_admin'].includes(actor.role)) {
+      const canManageAll = hasAdminPanelAccess(actor.role) &&
+        hasPermission(actor.role, actor.permissions, 'manage_events');
+      if (!canManageAll && actor.role !== 'organizer') {
         return res.status(403).json({
           valid: false,
           result: 'INVALID',
-          reason: 'A validação de entradas está restrita à equipa autorizada.',
+          reason: 'A validação de entradas está restrita a organizadores e equipa autorizada.',
         });
       }
 
@@ -2452,7 +2456,15 @@ export function createApiApp(): express.Express {
         });
       }
 
-      const result = await store.checkInTicket(code, actor.id, verifyTicketSignature);
+      const result = await store.checkInTicket(code, actor.id, verifyTicketSignature, canManageAll);
+      if (result.status === 'FORBIDDEN') {
+        return res.status(403).json({
+          valid: false,
+          result: 'INVALID',
+          signatureVerified: true,
+          reason: 'Este evento não pertence à sua conta de organizador.',
+        });
+      }
       if (result.status === 'NOT_FOUND') {
         return res.status(404).json({
           valid: false,
