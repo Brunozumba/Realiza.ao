@@ -168,6 +168,16 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
           created_at TEXT NOT NULL
         )
       `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS event_records (
+          id TEXT PRIMARY KEY,
+          slug TEXT NOT NULL UNIQUE,
+          owner_id TEXT NOT NULL,
+          payload JSONB NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `;
+
 
       await sql`
         CREATE TABLE IF NOT EXISTS ticket_checkins (
