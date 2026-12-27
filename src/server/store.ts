@@ -1260,7 +1260,7 @@ export function createDataStore(initialMcxEntityCode: string) {
 
     async updateTransaction(
       txId: string,
-      patch: Partial<Pick<StoredTransaction, 'status' | 'paidAt' | 'declineReason' | 'tickets'>>
+      patch: Partial<Pick<StoredTransaction, 'status' | 'paidAt' | 'declineReason' | 'tickets' | 'frameUrl'>>
     ): Promise<StoredTransaction | null> {
       const db = await readyDb();
       if (db) {
@@ -1274,6 +1274,7 @@ export function createDataStore(initialMcxEntityCode: string) {
                 ? { declineReason: patch.declineReason }
                 : {}),
               ...(patch.tickets !== undefined ? { tickets: patch.tickets } : {}),
+              ...(patch.frameUrl !== undefined ? { frameUrl: patch.frameUrl } : {}),
             })
             .where(eq(transactionsTable.txId, txId))
             .returning();
