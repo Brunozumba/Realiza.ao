@@ -143,3 +143,11 @@ A Fase 1 continua aberta. Não fazer merge para `main`, não activar pagamentos 
 - GitHub Actions run `52113810521`: Dependency security audit, TypeScript e build passaram.
 - Auditoria npm: zero vulnerabilidades reportadas após remoção de `drizzle-kit` e respectivo ficheiro de configuração, que não eram usados pelo runtime.
 - Histórico de check-in: consulta persistente via Neon e endpoint autenticado adicionados; a UI carrega os registos quando a equipa inicia sessão. A validação end-to-end depende de deployment, ainda bloqueado pela quota Vercel.
+
+
+### Campanhas promocionais
+
+- Store e endpoints Neon implementados.
+- Dados iniciais partilhados entre frontend/backend e semeados na primeira inicialização.
+- UI passa a ler campanhas do servidor e a persistir operações administrativas no Neon.
+- Validação funcional aguarda deployment protegido.
