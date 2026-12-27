@@ -161,3 +161,35 @@ A Fase 1 continua aberta. Não fazer merge para `main`, não activar pagamentos 
 
 
 - GitHub Actions run `52114381657`: Dependency audit, TypeScript, API smoke tests e build de produção passaram todos.
+
+
+## Revalidação adicional — 27-12-2026
+
+### Correcções aplicadas nesta revisão
+
+- Removido o ficheiro `bun.lock`, que estava desactualizado relativamente ao `package.json` e mantinha versões antigas de `esbuild` e `drizzle-kit`. A Vercel estava a detectar esse lockfile e a instalação falhava com conflito ERESOLVE. A instalação passa a resolver as dependências a partir do `package.json`.
+- Corrigida a delimitação SQL das três funções PL/pgSQL no bootstrap Neon: os corpos usam agora delimitadores dollar-quoted válidos (`$$`).
+- O endpoint `/api/health` passa a devolver HTTP 503 num deployment Vercel sem `DATABASE_URL`, em vez de apresentar o fallback em memória como se fosse uma instância pronta.
+
+### Estado confirmado nesta revisão
+
+- Neon: projecto `realiza-ao`, região `aws-eu-central-1`, branch principal pronta.
+- Neon: 14 tabelas públicas confirmadas, incluindo utilizadores, transacções, eventos, inventário, reservas, check-ins e campanhas.
+- Neon: três funções de inventário confirmadas no catálogo PostgreSQL (`reserve_ticket_inventory`, `release_ticket_inventory`, `settle_ticket_inventory`); as definições actualmente instaladas foram lidas e confirmadas.
+- Vercel: projecto `realiza-ao`, Node.js 22.x, região de funções `fra1`, protecção SSO activa.
+- Vercel: variáveis sensíveis `DATABASE_URL`, `AUTH_SESSION_SECRET` e `TICKET_SIGNING_SECRET` existem no projecto. Os valores secretos não foram lidos nem expostos.
+- Vercel: a listagem consultada ainda não mostra `ADMIN_PASSCODE`, `MCX_FRAME_TOKEN`, `MCX_CALLBACK_SECRET` nem `MCX_ENTITY_CODE`; a integração EMIS live e o acesso administrativo de produção não estão prontos.
+- GitHub Actions run `52116219804` foi iniciado para validar as correcções desta revisão; resultado ainda pendente no momento da actualização.
+
+### Pendências que continuam a bloquear a Fase 1
+
+- Recuperação de palavra-passe: falta implementar o fluxo completo e configurar um fornecedor de entrega (e-mail ou SMS), com credenciais e remetente válidos.
+- Carteira/histórico multi-dispositivo: falta associação segura de encomendas e bilhetes a uma conta autenticada, com endpoints próprios e testes de autorização.
+- Carrinho e favoritos: continuam locais ao browser e precisam de persistência associada à conta.
+- Revenda e custódia: continuam bloqueadas; não existe ainda ledger persistente e fluxo financeiro idempotente para transferir propriedade, receber pagamento e libertar fundos.
+- Testes reais de pagamento e callback EMIS: aguardam credenciais oficiais e deployment de preview protegido.
+- Testes de integração Neon no runtime Vercel, fluxos completos de comprador/organizador/admin e scanner físico: pendentes.
+- Deploy: os deployments consultados continuam em estado ERROR. A quota da Vercel impediu uma nova publicação nesta revisão; é necessário aguardar a reposição ou resolver o limite através da conta/plano.
+- Auditoria final de segredos, permissões e regressão funcional: por concluir.
+
+A Fase 1 permanece ABERTA. Não fazer merge para `main`, não activar pagamentos live e não iniciar a Fase 2 até todos os bloqueadores serem implementados e validados.
