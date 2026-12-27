@@ -1,6 +1,5 @@
 import * as crypto from './crypto.ts';
 import { Buffer } from 'node:buffer';
-import dotenv from 'dotenv';
 import express from 'express';
 import type { StoredLineItem, StoredSignedTicket } from '../db/schema.ts';
 import { isNeonConfigured } from '../db/index.ts';
@@ -24,7 +23,6 @@ import {
   sanitizePermissionsList,
 } from '../utils/rbac.ts';
 
-dotenv.config();
 
 // Server-side secrets (never exposed to browser)
 const MCX_FRAME_TOKEN = (process.env.MCX_FRAME_TOKEN || '').trim();
