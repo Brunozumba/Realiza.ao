@@ -2297,6 +2297,31 @@ export function createApiApp(): express.Express {
     }
   });
 
+  app.get('/api/tickets/checkins', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      if (!['staff', 'admin', 'super_admin'].includes(actor.role)) {
+        return res.status(403).json({ error: 'Acesso restrito à equipa autorizada.' });
+      }
+      const logs = await store.listTicketCheckins(200);
+      return res.json({
+        logs: logs.map((entry) => ({
+          id: entry.ticketCode,
+          ticketCode: entry.ticketCode,
+          holderName: entry.holderName,
+          eventTitle: entry.eventTitle,
+          tierName: entry.tierName,
+          result: 'VALID',
+          scannedAt: entry.checkedInAt,
+          note: `Entrada registada por ${entry.checkedInBy}.`,
+        })),
+      });
+    } catch (error) {
+      console.error('List check-ins error:', error);
+      return res.status(500).json({ error: 'Não foi possível carregar o histórico de entradas.' });
+    }
+  });
+
   // Atomic ticket check-in: a ticket can be consumed only once across all scanners.
   app.post('/api/tickets/verify', requireUser, async (req, res) => {
     try {
