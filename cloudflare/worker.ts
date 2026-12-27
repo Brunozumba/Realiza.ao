@@ -2,7 +2,7 @@
 // and serve the Vite SPA through the Workers Static Assets binding.
 // @ts-expect-error This module is provided by the Cloudflare Workers runtime.
 import { httpServerHandler } from 'cloudflare:node';
-import { createApiApp } from './src/server/app.ts';
+import { createApiApp } from '../src/server/app.ts';
 
 interface WorkerEnv {
   ASSETS: {
