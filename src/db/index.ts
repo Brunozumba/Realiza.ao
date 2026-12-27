@@ -177,6 +177,16 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
           updated_at TEXT NOT NULL
         )
       `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS promo_campaigns (
+          id TEXT PRIMARY KEY,
+          payload JSONB NOT NULL,
+          active BOOLEAN NOT NULL DEFAULT false,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `;
+
 
 
       await sql`
