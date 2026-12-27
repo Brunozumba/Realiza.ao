@@ -62,7 +62,7 @@ Não colocar valores reais no Git, em issues ou em mensagens públicas. Guardar 
 
 ## Critérios para fechar a Fase 1
 
-- [ ] CI passa: TypeScript e build.
+- [x] CI passa: TypeScript e build (run GitHub Actions 52111765444, após corrigir conflito esbuild/Vite).
 - [ ] Neon ligado ao projecto Vercel; migrações/tabelas verificadas.
 - [ ] Produção inicia sem fallback em memória e sem segredos efémeros.
 - [ ] Registo, login, logout, sessão, suspensão e recuperação de palavra-passe testados.
@@ -80,3 +80,13 @@ Não colocar valores reais no Git, em issues ou em mensagens públicas. Guardar 
 ## Regra de avanço
 
 Nenhuma fase seguinte deve começar enquanto existir qualquer caixa por marcar nesta lista.
+
+
+## Estado da execução em 27-12-2026
+
+- GitHub Actions: type-check e build passaram na branch `hardening/phase-1-completion`.
+- A primeira instalação falhou por conflito de peer dependency entre Vite 8 e esbuild 0.25; a dependência foi actualizada para esbuild 0.28.2 e o run seguinte passou.
+- A primeira tentativa de deploy Vercel falhou durante `npm install` pelo mesmo conflito. O código foi corrigido depois, mas a Vercel recusou novas tentativas pela quota de 100 operações de deploy/API no período de 24 horas. Não existe deploy READY nesta fase.
+- A base Neon `realiza-ao` foi criada em `aws-eu-central-1`, mas ainda não foi ligada ao projecto Vercel através de `DATABASE_URL`.
+- O projecto Vercel `realiza-ao` foi criado e aponta para `Brunozumba/Realiza.ao`; ainda não tem domínio final configurado.
+- Nenhum pagamento real foi executado nem deve ser aceite antes de configurar as credenciais EMIS e validar o callback oficial.
