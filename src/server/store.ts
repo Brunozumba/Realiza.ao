@@ -22,6 +22,7 @@ import type {
   StaffPermission,
   UserAccountStatus,
   UserRole,
+  TicketEvent,
 } from '../types.ts';
 import { sanitizePermissionsList } from '../utils/rbac.ts';
 
@@ -248,6 +249,7 @@ export function createDataStore(initialMcxEntityCode: string) {
   const memTransactions = new Map<string, StoredTransaction>();
   const memTicketCheckins = new Map<string, { transactionId: string; checkedInBy: string; checkedInAt: string }>();
   const memInventoryReservations = new Map<string, Array<{ eventId: string; tierId: string; quantity: number; unitPriceKz: number }>>();
+  const memEvents = new Map<string, TicketEvent>(INITIAL_EVENTS.map((event) => [event.id, event]));
   const memPartners = new Map<string, PlatformPartner>(
     INITIAL_PARTNERS.map((p) => [p.id, p])
   );
@@ -290,6 +292,11 @@ export function createDataStore(initialMcxEntityCode: string) {
       const sql = getNeonSql();
       if (sql) {
         for (const event of INITIAL_EVENTS) {
+          await sql`
+            INSERT INTO event_records (id, slug, owner_id, payload, updated_at)
+            VALUES (${event.id}, ${event.slug}, 'system', ${JSON.stringify(event)}::jsonb, now()::text)
+            ON CONFLICT (id) DO NOTHING
+          `;
           for (const tier of event.tiers) {
             await sql`
               INSERT INTO event_inventory (event_id, tier_id, price_kz, capacity, sold, reserved)
@@ -1117,6 +1124,125 @@ export function createDataStore(initialMcxEntityCode: string) {
         }
       }
       return memCoupons.delete(code);
+    },
+
+    async listEvents(): Promise<TicketEvent[]> {
+      const sql = getNeonSql();
+      if (sql) {
+        try {
+          const rows = await sql`SELECT payload FROM event_records ORDER BY updated_at DESC`;
+          return rows.map((row) => row.payload as TicketEvent);
+        } catch (error) {
+          console.error('DB listEvents error:', error);
+          throw new Error('Não foi possível carregar o catálogo de eventos.', { cause: error });
+        }
+      }
+      return Array.from(memEvents.values());
+    },
+
+    async getEventById(eventId: string): Promise<TicketEvent | null> {
+      const sql = getNeonSql();
+      if (sql) {
+        try {
+          const rows = await sql`SELECT payload FROM event_records WHERE id = ${eventId} LIMIT 1`;
+          return rows[0] ? rows[0].payload as TicketEvent : null;
+        } catch (error) {
+          console.error('DB getEventById error:', error);
+          throw new Error('Não foi possível consultar o evento.', { cause: error });
+        }
+      }
+      return memEvents.get(eventId) || null;
+    },
+
+    async saveEvent(event: TicketEvent, actorId: string, canManageAll: boolean): Promise<TicketEvent> {
+      const sql = getNeonSql();
+      if (sql) {
+        try {
+          const existing = await sql`SELECT owner_id FROM event_records WHERE id = ${event.id} LIMIT 1`;
+          if (existing[0] && !canManageAll && existing[0].owner_id !== actorId) {
+            throw new Error('FORBIDDEN_EVENT_OWNER');
+          }
+          const persistedTiers = [];
+          for (const tier of event.tiers) {
+            const current = await sql`
+              SELECT sold, reserved FROM event_inventory
+              WHERE event_id = ${event.id} AND tier_id = ${tier.id}
+              LIMIT 1
+            `;
+            if (current[0]) {
+              const sold = Number(current[0].sold) || 0;
+              const reserved = Number(current[0].reserved) || 0;
+              if (tier.capacity < sold + reserved) {
+                throw new Error('CAPACITY_BELOW_SOLD_OR_RESERVED');
+              }
+              await sql`
+                UPDATE event_inventory
+                SET price_kz = ${tier.priceKz}, capacity = ${tier.capacity}
+                WHERE event_id = ${event.id} AND tier_id = ${tier.id}
+              `;
+              persistedTiers.push({ ...tier, sold });
+            } else {
+              await sql`
+                INSERT INTO event_inventory (event_id, tier_id, price_kz, capacity, sold, reserved)
+                VALUES (${event.id}, ${tier.id}, ${tier.priceKz}, ${tier.capacity}, 0, 0)
+                ON CONFLICT (event_id, tier_id) DO NOTHING
+              `;
+              persistedTiers.push({ ...tier, sold: 0 });
+            }
+          }
+          const persistedEvent: TicketEvent = { ...event, tiers: persistedTiers };
+          await sql`
+            INSERT INTO event_records (id, slug, owner_id, payload, updated_at)
+            VALUES (${persistedEvent.id}, ${persistedEvent.slug}, ${actorId}, ${JSON.stringify(persistedEvent)}::jsonb, now()::text)
+            ON CONFLICT (id) DO UPDATE
+            SET slug = EXCLUDED.slug, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
+          `;
+          return persistedEvent;
+        } catch (error) {
+          if (error instanceof Error && error.message === 'FORBIDDEN_EVENT_OWNER') throw error;
+          if (error instanceof Error && error.message === 'CAPACITY_BELOW_SOLD_OR_RESERVED') throw error;
+          console.error('DB saveEvent error:', error);
+          throw new Error('Não foi possível guardar o evento.', { cause: error });
+        }
+      }
+      const existing = memEvents.get(event.id);
+      if (existing && !canManageAll && existing.organizer !== event.organizer) {
+        throw new Error('FORBIDDEN_EVENT_OWNER');
+      }
+      const persistedEvent = { ...event, tiers: event.tiers.map((tier) => {
+        const previous = existing?.tiers.find((item) => item.id === tier.id);
+        return { ...tier, sold: previous?.sold ?? 0 };
+      }) };
+      memEvents.set(event.id, persistedEvent);
+      return persistedEvent;
+    },
+
+    async deleteEvent(eventId: string, actorId: string, canManageAll: boolean): Promise<boolean> {
+      const sql = getNeonSql();
+      if (sql) {
+        try {
+          const existing = await sql`SELECT owner_id FROM event_records WHERE id = ${eventId} LIMIT 1`;
+          if (!existing[0]) return false;
+          if (!canManageAll && existing[0].owner_id !== actorId) throw new Error('FORBIDDEN_EVENT_OWNER');
+          const inventory = await sql`
+            SELECT COALESCE(SUM(sold + reserved), 0)::int AS allocated
+            FROM event_inventory WHERE event_id = ${eventId}
+          `;
+          if (Number(inventory[0]?.allocated || 0) > 0) throw new Error('EVENT_HAS_TICKETS');
+          await sql`DELETE FROM event_inventory WHERE event_id = ${eventId}`;
+          await sql`DELETE FROM event_records WHERE id = ${eventId}`;
+          return true;
+        } catch (error) {
+          if (error instanceof Error && ['FORBIDDEN_EVENT_OWNER', 'EVENT_HAS_TICKETS'].includes(error.message)) throw error;
+          console.error('DB deleteEvent error:', error);
+          throw new Error('Não foi possível remover o evento.', { cause: error });
+        }
+      }
+      const event = memEvents.get(eventId);
+      if (!event) return false;
+      if (!canManageAll && event.organizer !== actorId) throw new Error('FORBIDDEN_EVENT_OWNER');
+      memEvents.delete(eventId);
+      return true;
     },
 
     async reserveTicketInventory(
