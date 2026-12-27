@@ -24,3 +24,28 @@ test('Cloudflare routes API requests through Express before static assets', asyn
   assert.match(workerSource, /pathname\.startsWith\('\/api\/'\)/);
   assert.match(workerSource, /API temporariamente indisponível/);
 });
+
+
+test('Neon persistence uses the serverless HTTP driver on both platforms', async () => {
+  const packageJson = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8')
+  ) as { dependencies: Record<string, string> };
+  assert.ok(packageJson.dependencies['@neondatabase/serverless']);
+  assert.ok(packageJson.dependencies['drizzle-orm']);
+
+  const dbSource = await readFile(new URL('../src/db/index.ts', import.meta.url), 'utf8');
+  assert.match(dbSource, /from '@neondatabase\/serverless'/);
+  assert.match(dbSource, /from 'drizzle-orm\/neon-http'/);
+  assert.doesNotMatch(dbSource, /from ['"](?:pg|postgres|drizzle-orm\/node-postgres)['"]/);
+});
+
+test('API and store do not import Node crypto directly', async () => {
+  const appSource = await readFile(new URL('../src/server/app.ts', import.meta.url), 'utf8');
+  const storeSource = await readFile(new URL('../src/server/store.ts', import.meta.url), 'utf8');
+  const cryptoSource = await readFile(new URL('../src/server/crypto.ts', import.meta.url), 'utf8');
+
+  assert.match(appSource, /from '\.\/crypto\.ts'/);
+  assert.match(storeSource, /from '\.\/crypto\.ts'/);
+  assert.match(cryptoSource, /@noble\/hashes/);
+  assert.doesNotMatch(appSource + storeSource + cryptoSource, /from ['"]node:crypto['"]/);
+});
