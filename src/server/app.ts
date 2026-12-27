@@ -45,7 +45,7 @@ const TICKET_SIGNING_SECRET =
 
 const AUTH_SESSION_SECRET =
   (process.env.AUTH_SESSION_SECRET || '').trim() ||
-  (!IS_PRODUCTION_DEPLOYMENT ? crypto.randomBytes(32).toString('hex') : '');
+  (!IS_VERCEL_DEPLOYMENT ? crypto.randomBytes(32).toString('hex') : '');
 
 // Optional env-configured Admin credentials (when set, always override first-run claimed admin)
 const ENV_ADMIN_PASSCODE = (process.env.ADMIN_PASSCODE || '').trim();
@@ -1777,7 +1777,7 @@ export function createApiApp(): express.Express {
     try {
       const settings = await store.getPlatformSettings();
       return res.json({
-        mode: MCX_FRAME_TOKEN ? 'live' : 'sandbox',
+        mode: MCX_FRAME_TOKEN ? 'live' : MCX_SANDBOX_ENABLED ? 'sandbox' : 'unavailable',
         currency: 'AOA',
         entityCode: settings.mcxEntityCode,
         serviceFeeRate: settings.serviceFeeRate,
@@ -2090,22 +2090,72 @@ export function createApiApp(): express.Express {
     }
   });
 
-  // Verify cryptographic signature of a ticket QR payload
-  app.post('/api/tickets/verify', (req, res) => {
-    const body = req.body as Record<string, unknown>;
-    const code = sanitizeShortString(body?.code, 64);
-    const signature = sanitizeShortString(body?.signature, 64);
+  // Atomic ticket check-in: a ticket can be consumed only once across all scanners.
+  app.post('/api/tickets/verify', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      if (!['staff', 'admin', 'super_admin'].includes(actor.role)) {
+        return res.status(403).json({
+          valid: false,
+          result: 'INVALID',
+          reason: 'A validação de entradas está restrita à equipa autorizada.',
+        });
+      }
 
-    if (!code) {
-      return res.status(400).json({ valid: false, reason: 'Código do bilhete em falta.' });
+      const body = req.body as Record<string, unknown>;
+      const code = sanitizeShortString(body?.code, 64).toUpperCase();
+      if (!code) {
+        return res.status(400).json({
+          valid: false,
+          result: 'INVALID',
+          reason: 'Código do bilhete em falta.',
+        });
+      }
+
+      const result = await store.checkInTicket(code, actor.id, verifyTicketSignature);
+      if (result.status === 'NOT_FOUND') {
+        return res.status(404).json({
+          valid: false,
+          result: 'INVALID',
+          signatureVerified: false,
+          reason: 'Bilhete não encontrado ou pagamento ainda não autorizado.',
+        });
+      }
+      if (result.status === 'INVALID_SIGNATURE') {
+        return res.status(403).json({
+          valid: false,
+          result: 'INVALID',
+          signatureVerified: false,
+          reason: 'Assinatura criptográfica inválida.',
+        });
+      }
+      if (result.status === 'ALREADY_USED') {
+        return res.status(409).json({
+          valid: false,
+          result: 'ALREADY_USED',
+          signatureVerified: true,
+          ticket: result.ticket,
+          checkedInAt: result.ticket?.checkedInAt,
+          reason: 'Este bilhete já foi utilizado. Entrada bloqueada.',
+        });
+      }
+
+      return res.status(200).json({
+        valid: true,
+        result: 'VALID',
+        signatureVerified: true,
+        ticket: result.ticket,
+        checkedInAt: result.checkedInAt,
+        reason: 'Entrada autorizada e registada.',
+      });
+    } catch (error) {
+      console.error('Ticket check-in error:', error);
+      return res.status(500).json({
+        valid: false,
+        result: 'INVALID',
+        reason: 'Não foi possível validar o bilhete. Tente novamente.',
+      });
     }
-
-    const signatureValid = signature ? verifyTicketSignature(code, signature) : false;
-    return res.json({
-      code,
-      signatureValid,
-      verifiedAt: new Date().toISOString(),
-    });
   });
 
   return app;
