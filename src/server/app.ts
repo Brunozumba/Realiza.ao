@@ -48,7 +48,7 @@ const TICKET_SIGNING_SECRET =
 
 const AUTH_SESSION_SECRET =
   (process.env.AUTH_SESSION_SECRET || '').trim() ||
-  (!IS_VERCEL_DEPLOYMENT ? crypto.randomBytes(32).toString('hex') : '');
+  (!IS_MANAGED_DEPLOYMENT ? crypto.randomBytes(32).toString('hex') : '');
 
 // Optional env-configured Admin credentials (when set, always override first-run claimed admin)
 const ENV_ADMIN_PASSCODE = (process.env.ADMIN_PASSCODE || '').trim();
