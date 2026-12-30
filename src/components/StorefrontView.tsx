@@ -1,10 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   Flame,
   Heart,
@@ -21,18 +19,25 @@ import {
   Ticket,
   Trophy,
   X,
-  Zap,
 } from 'lucide-react';
 import type {
   EventCategory,
   PlatformPartner,
   PlatformTestimonial,
   ResaleListing,
+  SiteContentMap,
   TicketEvent,
 } from '../types';
 import { formatKz } from '../utils/format';
 import { getEventPriceTrend } from '../utils/media';
+import { getSiteText } from '../utils/siteContent';
+import {
+  getTierStock,
+  isTierInScarcity,
+  resolveEventSalesConfig,
+} from '../utils/ticketing';
 import { EventImage } from './EventImage';
+import { GlassyCarousel, type GlassyCarouselItem } from './GlassyCarousel';
 import { PartnersTestimonialsSection } from './PartnersTestimonialsSection';
 import { PriceChangeTag } from './PriceChangeTag';
 
@@ -42,6 +47,7 @@ interface StorefrontViewProps {
   favoriteIds: string[];
   partners: PlatformPartner[];
   testimonials: PlatformTestimonial[];
+  siteContent?: SiteContentMap;
   onToggleFavorite: (eventId: string) => void;
   onSelectEvent: (event: TicketEvent) => void;
   onQuickBuyEvent: (event: TicketEvent) => void;
@@ -52,7 +58,6 @@ type CategoryTab = 'Todos' | EventCategory | 'Ofertas' | 'Favoritos';
 type SortMode = 'relevancia' | 'menor_preco' | 'mais_vendidos' | 'avaliacao';
 
 const SERVICE_FEE_RATE = 0.05;
-const SLIDE_DURATION_MS = 5500;
 
 const CATEGORY_TABS: Array<{
   id: CategoryTab;
@@ -92,45 +97,13 @@ function parseDateStamp(dateLabel: string): { day: string; month: string } {
   return { day: '—', month: 'EVT' };
 }
 
-function TicketBarcodeSvg() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 88 26"
-      className="h-6 w-[84px] text-white/75 shrink-0"
-      fill="currentColor"
-    >
-      <rect x="0" y="0" width="2" height="26" />
-      <rect x="4" y="0" width="1" height="26" />
-      <rect x="7" y="0" width="3" height="26" />
-      <rect x="12" y="0" width="1.5" height="26" />
-      <rect x="16" y="0" width="2.5" height="26" />
-      <rect x="21" y="0" width="1" height="26" />
-      <rect x="24" y="0" width="3.5" height="26" />
-      <rect x="30" y="0" width="1.5" height="26" />
-      <rect x="34" y="0" width="2" height="26" />
-      <rect x="38" y="0" width="1" height="26" />
-      <rect x="42" y="0" width="3" height="26" />
-      <rect x="47" y="0" width="1.5" height="26" />
-      <rect x="51" y="0" width="2" height="26" />
-      <rect x="55" y="0" width="3.5" height="26" />
-      <rect x="61" y="0" width="1" height="26" />
-      <rect x="64" y="0" width="2.5" height="26" />
-      <rect x="69" y="0" width="1.5" height="26" />
-      <rect x="73" y="0" width="3" height="26" />
-      <rect x="78" y="0" width="1.5" height="26" />
-      <rect x="82" y="0" width="2" height="26" />
-      <rect x="86" y="0" width="2" height="26" />
-    </svg>
-  );
-}
-
 export function StorefrontView({
   events,
   resaleListings,
   favoriteIds,
   partners,
   testimonials,
+  siteContent,
   onToggleFavorite,
   onSelectEvent,
   onQuickBuyEvent,
@@ -145,13 +118,6 @@ export function StorefrontView({
   const [includeFees, setIncludeFees] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [copiedCoupon, setCopiedCoupon] = useState(false);
-
-  const [slideIndex, setSlideIndex] = useState(0);
-  const [sliderPaused, setSliderPaused] = useState(false);
-
-  // Smooth interactive 3D tilt state for the Collector Ticket Stage
-  const ticketStageRef = useRef<HTMLButtonElement | null>(null);
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 50, active: false });
 
   const activeResaleByEvent = useMemo(() => {
     const map = new Map<string, ResaleListing[]>();
@@ -216,75 +182,54 @@ export function StorefrontView({
     });
   }, [events, activeResaleByEvent]);
 
-  const safeSlideIndex =
-    enrichedEvents.length > 0 ? slideIndex % enrichedEvents.length : 0;
-  const activeSlide = enrichedEvents[safeSlideIndex];
+  const displayPrice = (basePriceKz: number) =>
+    includeFees ? Math.round(basePriceKz * (1 + SERVICE_FEE_RATE)) : basePriceKz;
 
-  useEffect(() => {
-    if (sliderPaused || enrichedEvents.length <= 1) return;
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
-    const interval = window.setInterval(() => {
-      setSlideIndex((prev) => (prev + 1) % enrichedEvents.length);
-    }, SLIDE_DURATION_MS);
-    return () => window.clearInterval(interval);
-  }, [sliderPaused, enrichedEvents.length, safeSlideIndex]);
+  const carouselItems = useMemo<GlassyCarouselItem[]>(() => {
+    return enrichedEvents.map((item) => {
+      const salesCfg = resolveEventSalesConfig(item.event);
+      const tierStocks = item.event.tiers.map((t) => getTierStock(t));
+      const allSoldOut =
+        tierStocks.length > 0 &&
+        tierStocks.every((s) => s.status === 'ESGOTADO');
+      const scarcityTier = tierStocks.find((s) => isTierInScarcity(s, salesCfg));
 
-  const goPrevSlide = () => {
-    if (enrichedEvents.length === 0) return;
-    setSlideIndex(
-      (prev) => (prev - 1 + enrichedEvents.length) % enrichedEvents.length
-    );
-  };
+      let statusTag: string | undefined;
+      let statusTone: 'danger' | 'warning' | 'info' | undefined;
+      if (allSoldOut) {
+        statusTag = 'ESGOTADO';
+        statusTone = 'danger';
+      } else if (scarcityTier) {
+        statusTag = salesCfg.mostrar_quantidade_exata
+          ? `Restam ${scarcityTier.disponiveis}`
+          : 'Últimos bilhetes';
+        statusTone = 'warning';
+      } else if (item.hasDiscount) {
+        statusTag = `-${item.discountPct}% SafeTicket`;
+        statusTone = 'info';
+      }
 
-  const goNextSlide = () => {
-    if (enrichedEvents.length === 0) return;
-    setSlideIndex((prev) => (prev + 1) % enrichedEvents.length);
-  };
-
-  // Show up to 6 dock items cleanly without scrollbars; if user adds > 6 events, window around active index
-  const visibleDockItems = useMemo(() => {
-    const total = enrichedEvents.length;
-    if (total <= 6) {
-      return enrichedEvents.map((item, idx) => ({ item, idx }));
-    }
-    const maxStart = total - 6;
-    const start = Math.min(Math.max(0, safeSlideIndex - 2), maxStart);
-    return enrichedEvents
-      .slice(start, start + 6)
-      .map((item, offset) => ({ item, idx: start + offset }));
-  }, [enrichedEvents, safeSlideIndex]);
-
-  const handleTicketMouseMove = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
-    }
-    const el = ticketStageRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / rect.width;
-    const y = (e.clientY - rect.top) / rect.height;
-    const ry = (x - 0.5) * 14;
-    const rx = (0.5 - y) * 10;
-    setTilt({
-      rx,
-      ry,
-      gx: Math.round(x * 100),
-      gy: Math.round(y * 100),
-      active: true,
+      return {
+        id: item.event.id,
+        title: item.event.title,
+        subtitle: `${item.event.dateLabel} · ${item.event.venue}, ${item.event.city}`,
+        badge: `realiza.ao · ${item.event.category} · ${item.event.city}`,
+        image: item.event.imageUrl,
+        accent: allSoldOut ? '#DC2626' : '#FF5A00',
+        description: item.event.description || item.event.subtitle,
+        priceLabel:
+          item.lowestPrice > 0
+            ? formatKz(
+                includeFees
+                  ? Math.round(item.lowestPrice * (1 + SERVICE_FEE_RATE))
+                  : item.lowestPrice
+              )
+            : 'Ver bilheteira',
+        statusTag,
+        statusTone,
+      };
     });
-  };
-
-  const handleTicketMouseLeave = () => {
-    setTilt({ rx: 0, ry: 0, gx: 50, gy: 50, active: false });
-  };
+  }, [enrichedEvents, includeFees]);
 
   const fanDeals = useMemo(() => {
     return resaleListings
@@ -376,8 +321,6 @@ export function StorefrontView({
     favoriteIds,
   ]);
 
-  const displayPrice = (basePriceKz: number) =>
-    includeFees ? Math.round(basePriceKz * (1 + SERVICE_FEE_RATE)) : basePriceKz;
 
   const handleCopyCoupon = async () => {
     try {
@@ -406,54 +349,25 @@ export function StorefrontView({
 
   return (
     <div className="bg-white dark:bg-[#0A0A0C] pb-14 transition-colors duration-150">
-      {/* CENTERED CINEMATIC EVENTS HERO STAGE — TRUE AUTOMATIC HORIZONTAL SLIDER */}
-      {activeSlide && (
+      {/* CENTERED 3D GLASSY COVERFLOW HERO SLIDER WITH DYNAMIC TICKET BACKDROP */}
+      {carouselItems.length > 0 && (
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-2">
-          <section
-            aria-label="Palco principal de eventos e bilhetes em destaque"
-            onMouseEnter={() => setSliderPaused(true)}
-            onMouseLeave={() => setSliderPaused(false)}
-            className="relative w-full rounded-[28px] overflow-hidden bg-[#07070A] border border-black/10 dark:border-white/10 text-white shadow-[0_20px_55px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_55px_rgba(0,0,0,0.55)]"
-          >
-          {/* Full-Bleed Sliding Ambient Stage Backdrop */}
-          <div className="absolute inset-0 overflow-hidden">
-            <div
-              style={{ transform: `translate3d(-${safeSlideIndex * 100}%, 0, 0)` }}
-              className="flex h-full w-full transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
-            >
-              {enrichedEvents.map((item, idx) => (
-                <div
-                  key={item.event.id}
-                  aria-hidden={idx !== safeSlideIndex}
-                  className="relative h-full w-full min-w-full basis-full shrink-0 overflow-hidden"
-                >
-                  <EventImage
-                    src={item.event.imageUrl}
-                    alt=""
-                    title={item.event.title}
-                    priority={idx === 0 || idx === safeSlideIndex}
-                    className="w-full h-full object-cover animate-hero-drift opacity-55"
-                  />
-                </div>
-              ))}
-            </div>
-
-            {/* Stage Lighting Vignette & Brand Atmosphere (Mechanical Orange + Baby Blue + Obsidian) */}
-            <div className="absolute inset-0 bg-gradient-to-r from-[#07070A]/95 via-[#07070A]/78 to-[#07070A]/65" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#07070A] via-transparent to-[#07070A]/75" />
-            <div
-              aria-hidden="true"
-              className="absolute -top-24 -left-24 w-[460px] h-[460px] rounded-full bg-[#FF5A00]/20 blur-[110px] pointer-events-none"
-            />
-            <div
-              aria-hidden="true"
-              className="absolute -bottom-28 right-0 w-[520px] h-[420px] rounded-full bg-[#89CFF0]/18 blur-[120px] pointer-events-none"
-            />
-          </div>
-
-          <div className="relative z-10 px-5 sm:px-7 lg:px-9 pt-5 pb-6 sm:pt-6 sm:pb-7 lg:pt-7 lg:pb-8 flex flex-col justify-between min-h-[550px] lg:min-h-[600px] gap-6 lg:gap-8">
-            {/* TOP-FRONT LAYER: Sculptural Floating Search Bar ABOVE & IN FRONT of the Slide */}
-            <div className="relative z-30 w-full">
+          <GlassyCarousel
+            items={carouselItems}
+            layout="website"
+            autoPlay
+            interval={5500}
+            label="Palco principal de eventos e bilhetes em destaque"
+            className="rounded-[28px] border border-black/10 dark:border-white/10 shadow-[0_20px_55px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_55px_rgba(0,0,0,0.55)]"
+            onPrimaryAction={(item) => {
+              const target = events.find((e) => e.id === item.id);
+              if (target) onQuickBuyEvent(target);
+            }}
+            onOpenDetails={(item) => {
+              const target = events.find((e) => e.id === item.id);
+              if (target) onSelectEvent(target);
+            }}
+            topSlot={
               <form
                 onSubmit={handleSearchSubmit}
                 className="w-full bg-white/95 dark:bg-[#11131C]/92 backdrop-blur-xl border border-white/80 dark:border-white/15 rounded-2xl sm:rounded-full shadow-[0_14px_40px_rgba(0,0,0,0.42)] p-1.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-1 sm:gap-0"
@@ -498,7 +412,11 @@ export function StorefrontView({
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Concertos, festivais, Girabola, teatro, conferências..."
+                    placeholder={getSiteText(
+                      siteContent,
+                      'home_search_placeholder',
+                      'Concertos, festivais, Girabola, teatro, conferências...'
+                    )}
                     className="w-full text-[13px] font-medium text-[#0A0A0C] dark:text-white placeholder:text-[#64748B] dark:placeholder:text-[#94A3B8] bg-transparent focus:outline-none truncate"
                   />
                 </div>
@@ -540,321 +458,8 @@ export function StorefrontView({
                   </button>
                 </div>
               </form>
-            </div>
-
-            {/* MAIN STAGE HORIZONTAL SLIDING TRACK: Strictly clipped to 1 full slide at a time */}
-            <div className="relative w-full overflow-hidden my-auto">
-              <div
-                style={{ transform: `translate3d(-${safeSlideIndex * 100}%, 0, 0)` }}
-                className="flex w-full transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
-              >
-                {enrichedEvents.map((slideItem, idx) => {
-                  const isCurrent = idx === safeSlideIndex;
-                  return (
-                    <div
-                      key={slideItem.event.id}
-                      aria-hidden={!isCurrent}
-                      className="w-full min-w-full basis-full shrink-0 box-border overflow-hidden py-2 px-1 grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-center"
-                    >
-                      {/* LEFT COLUMN: Monumental Event Typography & Direct Purchase Deck */}
-                      <div className="lg:col-span-7 space-y-5 min-w-0">
-                        {/* Date Stamp + Unboxed Event Metadata */}
-                        <div className="flex items-center gap-4">
-                          <div className="shrink-0 w-14 h-14 rounded-2xl bg-white/10 border border-white/20 backdrop-blur-md flex flex-col items-center justify-center leading-none shadow-[0_6px_20px_rgba(0,0,0,0.3)]">
-                            <span className="font-mono text-xl font-bold text-white tabular-nums">
-                              {slideItem.stamp.day}
-                            </span>
-                            <span className="text-[10px] font-bold tracking-widest text-[#FF5A00] mt-0.5">
-                              {slideItem.stamp.month}
-                            </span>
-                          </div>
-
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-[13px] font-semibold">
-                              <span className="text-[#89CFF0]">
-                                {slideItem.event.category}
-                              </span>
-                              <span aria-hidden="true" className="text-white/30">
-                                /
-                              </span>
-                              <span className="text-white/90 tabular-nums">
-                                {slideItem.event.timeLabel}
-                              </span>
-                              <span aria-hidden="true" className="text-white/30">
-                                /
-                              </span>
-                              <span className="text-[#FF5A00] tabular-nums">
-                                {slideItem.soldPct}% vendido
-                              </span>
-                            </div>
-                            <p className="text-xs sm:text-sm text-white/80 flex items-center gap-1.5 truncate">
-                              <MapPin className="w-3.5 h-3.5 text-[#FF5A00] shrink-0" />
-                              <span className="truncate">
-                                {slideItem.event.venue} · {slideItem.event.city}
-                              </span>
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Expressive Display Headline */}
-                        <div className="space-y-2.5">
-                          <h1 className="font-display text-3xl sm:text-5xl lg:text-[3.35rem] font-extrabold tracking-[-0.03em] leading-[1.04] text-white [text-wrap:balance]">
-                            {slideItem.event.title}
-                          </h1>
-                          <p className="text-sm sm:text-base leading-relaxed text-[#CBD5E1] max-w-[50ch] line-clamp-2">
-                            {slideItem.event.subtitle}
-                          </p>
-                        </div>
-
-                        {/* High-Intent CTA Row + Price Lockup */}
-                        <div className="flex flex-wrap items-center gap-3.5 pt-1">
-                          <button
-                            type="button"
-                            tabIndex={isCurrent ? 0 : -1}
-                            onClick={() => onQuickBuyEvent(slideItem.event)}
-                            className="inline-flex items-center gap-2.5 px-6 sm:px-7 h-12 rounded-full bg-[#FF5A00] text-white text-sm sm:text-[15px] font-bold hover:bg-[#E04E00] hover:-translate-y-0.5 transition-all duration-150 whitespace-nowrap shadow-[0_10px_30px_rgba(255,90,0,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#89CFF0]"
-                          >
-                            <Ticket className="w-4 h-4 shrink-0" strokeWidth={2.2} />
-                            <span>Comprar Ingresso</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            tabIndex={isCurrent ? 0 : -1}
-                            onClick={() => onSelectEvent(slideItem.event)}
-                            className="inline-flex items-center gap-2 px-5 h-12 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 text-white text-sm font-semibold transition-all duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#89CFF0]"
-                          >
-                            <span>Ver sectores</span>
-                            <ArrowRight className="w-4 h-4 shrink-0" />
-                          </button>
-
-                          <div className="pl-2 border-l border-white/15 space-y-0.5">
-                            <span className="block text-[11px] font-medium text-[#89CFF0]">
-                              A partir de
-                            </span>
-                            <div className="flex items-baseline gap-2">
-                              <span className="font-mono text-2xl font-bold text-white tabular-nums tracking-tight">
-                                {formatKz(displayPrice(slideItem.lowestPrice))}
-                              </span>
-                              {slideItem.hasDiscount && !includeFees && !slideItem.priceTrend && (
-                                <span className="font-mono text-xs text-white/50 line-through tabular-nums">
-                                  {formatKz(slideItem.minOfficialPrice)}
-                                </span>
-                              )}
-                            </div>
-                            {slideItem.priceTrend && (
-                              <PriceChangeTag
-                                currentPriceKz={slideItem.priceTrend.currentPriceKz}
-                                previousPriceKz={slideItem.priceTrend.previousPriceKz}
-                                inverted
-                                compact
-                              />
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Quiet Trust & Payment Line */}
-                        <p className="text-xs text-white/65 flex flex-wrap items-center gap-x-3 gap-y-1">
-                          <span className="inline-flex items-center gap-1 text-white/85">
-                            <Zap className="w-3.5 h-3.5 text-[#FF5A00]" />
-                            Pagamento instantâneo via Multicaixa Express
-                          </span>
-                          <span aria-hidden="true" className="text-white/25">
-                            ·
-                          </span>
-                          <span>QR Code validado na hora</span>
-                          <span aria-hidden="true" className="text-white/25">
-                            ·
-                          </span>
-                          <span>Garantia SafeTicket</span>
-                        </p>
-                      </div>
-
-                      {/* RIGHT COLUMN: Interactive 3D Collector Ticket & Adaptive Multi-Format Poster Stage */}
-                      <div className="lg:col-span-5 flex justify-center lg:justify-end">
-                        <div className="w-full max-w-[465px] [perspective:1100px]">
-                          <button
-                            ref={isCurrent ? ticketStageRef : undefined}
-                            type="button"
-                            tabIndex={isCurrent ? 0 : -1}
-                            onClick={() => onSelectEvent(slideItem.event)}
-                            onMouseMove={isCurrent ? handleTicketMouseMove : undefined}
-                            onMouseLeave={isCurrent ? handleTicketMouseLeave : undefined}
-                            aria-label={`Abrir bilheteira de ${slideItem.event.title}`}
-                            style={{
-                              transform:
-                                isCurrent && tilt.active
-                                  ? `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateZ(8px)`
-                                  : 'rotateX(0deg) rotateY(0deg) translateZ(0px)',
-                            }}
-                            className="group relative w-full text-left rounded-[26px] bg-[#11131B]/90 backdrop-blur-xl border border-white/20 shadow-[0_28px_70px_rgba(0,0,0,0.65)] transition-transform duration-200 ease-out will-change-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A00] overflow-hidden"
-                          >
-                            {/* Dynamic Holographic Foil Sheen following cursor */}
-                            <div
-                              aria-hidden="true"
-                              style={{
-                                background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(137, 207, 240, 0.22), rgba(255, 90, 0, 0.08) 38%, transparent 70%)`,
-                                opacity: isCurrent && tilt.active ? 1 : 0,
-                              }}
-                              className="pointer-events-none absolute inset-0 z-20 transition-opacity duration-200"
-                            />
-
-                            {/* Multi-Format Adaptive Poster Stage (supports portrait, square, landscape & wide flyers cleanly) */}
-                            <div className="relative h-[225px] sm:h-[260px] lg:h-[280px] w-full overflow-hidden bg-[#0A0A0E] p-3 flex items-center justify-center">
-                              <EventImage
-                                src={slideItem.event.imageUrl}
-                                alt=""
-                                title={slideItem.event.title}
-                                priority={idx === 0 || isCurrent}
-                                className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-40"
-                              />
-                              <div className="absolute inset-0 bg-[#0A0A0E]/35" />
-
-                              <div className="relative z-10 w-full h-full flex items-center justify-center">
-                                <EventImage
-                                  src={slideItem.event.imageUrl}
-                                  alt={slideItem.event.title}
-                                  title={slideItem.event.title}
-                                  priority={idx === 0 || isCurrent}
-                                  className="max-w-full max-h-full w-auto h-auto object-contain rounded-2xl shadow-[0_12px_30px_rgba(0,0,0,0.55)] ring-1 ring-white/15 transition-transform duration-300 group-hover:scale-[1.02]"
-                                />
-                              </div>
-                            </div>
-
-                            {/* Ticket Perforation Divider with Semicircular Physical Cutouts */}
-                            <div className="relative flex items-center">
-                              <span
-                                aria-hidden="true"
-                                className="absolute -left-3 w-6 h-6 rounded-full bg-[#07070A] border-r border-white/20"
-                              />
-                              <div className="w-full border-t border-dashed border-white/25 mx-4" />
-                              <span
-                                aria-hidden="true"
-                                className="absolute -right-3 w-6 h-6 rounded-full bg-[#07070A] border-l border-white/20"
-                              />
-                            </div>
-
-                            {/* Physical Collector Ticket Stub Footer */}
-                            <div className="px-5 py-3.5 bg-[#0C0E14]/95 flex items-center justify-between gap-3">
-                              <div className="min-w-0 space-y-0.5">
-                                <p className="font-mono text-[10px] tracking-wider text-[#89CFF0] tabular-nums">
-                                  REALIZA.AO · PASSE #{String(idx + 1).padStart(2, '0')}
-                                </p>
-                                <p className="text-xs font-semibold text-white truncate">
-                                  {slideItem.event.dateLabel} · {slideItem.event.city}
-                                </p>
-                                <p className="text-[11px] text-white/60 truncate">
-                                  {slideItem.event.organizer}
-                                </p>
-                              </div>
-
-                              <div className="flex flex-col items-end gap-1 shrink-0">
-                                <TicketBarcodeSvg />
-                                <span className="font-mono text-[9px] tracking-[0.2em] text-white/45 tabular-nums">
-                                  RLZ-{slideItem.stamp.day}
-                                  {slideItem.stamp.month}-AO
-                                </span>
-                              </div>
-                            </div>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* BOTTOM INTEGRATED INTERACTIVE FILMSTRIP DOCK — Every Event Clickable with Live Progress */}
-            <div className="relative z-20 pt-2 border-t border-white/10 space-y-2.5">
-              <div className="flex items-center justify-between gap-4">
-                <p className="text-xs font-medium text-white/75">
-                  Em cartaz na realiza.ao{' '}
-                  <span className="text-[#89CFF0] font-mono tabular-nums ml-1">
-                    {String(safeSlideIndex + 1).padStart(2, '0')} /{' '}
-                    {String(enrichedEvents.length).padStart(2, '0')}
-                  </span>
-                </p>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={goPrevSlide}
-                    aria-label="Evento anterior"
-                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#FF5A00] border border-white/15 text-white flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#89CFF0]"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={goNextSlide}
-                    aria-label="Próximo evento"
-                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#FF5A00] border border-white/15 text-white flex items-center justify-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#89CFF0]"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                {visibleDockItems.map(({ item, idx }) => {
-                  const isActive = idx === safeSlideIndex;
-                  return (
-                    <button
-                      key={item.event.id}
-                      type="button"
-                      onClick={() => setSlideIndex(idx)}
-                      aria-current={isActive ? 'true' : undefined}
-                      className={`group relative overflow-hidden rounded-xl p-2 text-left flex items-center gap-2.5 border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A00] ${
-                        isActive
-                          ? 'bg-white/15 border-[#89CFF0]/60 shadow-[0_6px_20px_rgba(0,0,0,0.35)]'
-                          : 'bg-white/[0.04] border-white/10 hover:bg-white/10 hover:border-white/25'
-                      }`}
-                    >
-                      {/* Live Auto-Advance Progress Line on Active Event */}
-                      {isActive && (
-                        <span
-                          key={`prog-${item.event.id}-${safeSlideIndex}`}
-                          aria-hidden="true"
-                          style={{
-                            animationPlayState: sliderPaused ? 'paused' : 'running',
-                          }}
-                          className="absolute top-0 left-0 right-0 h-[2.5px] bg-[#FF5A00] animate-hero-progress"
-                        />
-                      )}
-
-                      <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#0A0A0E] shrink-0 ring-1 ring-white/15">
-                        <EventImage
-                          src={item.event.imageUrl}
-                          alt=""
-                          title={item.event.title}
-                          priority
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-150"
-                        />
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`text-[10px] font-mono font-bold tabular-nums leading-tight ${
-                            isActive ? 'text-[#89CFF0]' : 'text-white/55'
-                          }`}
-                        >
-                          {item.stamp.day} {item.stamp.month}
-                        </p>
-                        <p className="text-xs font-semibold text-white truncate leading-snug">
-                          {item.event.title}
-                        </p>
-                        <p className="font-mono text-[10px] text-white/70 tabular-nums truncate">
-                          {formatKz(displayPrice(item.lowestPrice))}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </section>
+            }
+          />
         </div>
       )}
 
@@ -952,7 +557,11 @@ export function StorefrontView({
             <div>
               <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-[#0A0A0C] dark:text-white">
                 {selectedCategory === 'Todos'
-                  ? 'Próximos eventos e experiências'
+                  ? getSiteText(
+                      siteContent,
+                      'home_events_title',
+                      'Eventos em cartaz em Angola'
+                    )
                   : selectedCategory === 'Ofertas'
                     ? 'Bilhetes abaixo do preço oficial'
                     : selectedCategory === 'Favoritos'
@@ -960,7 +569,11 @@ export function StorefrontView({
                       : `${selectedCategory} em destaque`}
               </h2>
               <p className="text-xs sm:text-sm text-[#64748B] dark:text-[#94A3B8]">
-                Escolha o seu evento e finalize em segundos com Multicaixa Express.
+                {getSiteText(
+                  siteContent,
+                  'home_events_subtitle',
+                  'Bilheteira oficial com QR Code anti-clonagem e pagamento instantâneo Multicaixa Express.'
+                )}
               </p>
             </div>
             <span className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8] tabular-nums whitespace-nowrap">
@@ -1176,7 +789,11 @@ export function StorefrontView({
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                 <div>
                   <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#0A0A0C] dark:text-white">
-                    Bilhetes verificados de fãs abaixo da bilheteira
+                    {getSiteText(
+                      siteContent,
+                      'home_deals_title',
+                      'Oportunidades verificadas abaixo do valor oficial'
+                    )}
                   </h2>
                   <p className="text-xs sm:text-sm text-[#64748B] dark:text-[#94A3B8]">
                     Reemissão segura com Garantia SafeTicket e pagamento via Multicaixa Express.
@@ -1282,10 +899,18 @@ export function StorefrontView({
               <span>Protecção SafeTicket · Pagamento garantido via Multicaixa Express</span>
             </div>
             <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
-              Não vai poder ir ao evento? Anuncie o seu bilhete na realiza.ao
+              {getSiteText(
+                siteContent,
+                'home_cta_title',
+                'Tem um bilhete que não vai usar ou quer vender para o seu evento?'
+              )}
             </h2>
             <p className="text-xs sm:text-sm text-[#CBD5E1]">
-              Publique em menos de 2 minutos, transfira a titularidade com QR Code verificado e receba directamente no Multicaixa Express.
+              {getSiteText(
+                siteContent,
+                'home_cta_subtitle',
+                'Publique bilhetes com Garantia SafeTicket e pagamento protegido em custódia ou crie a bilheteira digital completa do seu espectáculo.'
+              )}
             </p>
           </div>
           <button
@@ -1293,7 +918,13 @@ export function StorefrontView({
             onClick={onGoToSell}
             className="relative z-10 inline-flex items-center justify-center gap-2 px-6 h-11 rounded-full bg-[#FF5A00] text-white text-sm font-bold hover:bg-[#E04E00] transition-colors duration-150 whitespace-nowrap shrink-0 shadow-[0_8px_24px_rgba(255,90,0,0.4)]"
           >
-            <span>Anunciar meu bilhete</span>
+            <span>
+              {getSiteText(
+                siteContent,
+                'home_cta_button',
+                'Vender ou criar bilhetes'
+              )}
+            </span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </section>

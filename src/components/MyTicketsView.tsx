@@ -131,14 +131,13 @@ export function MyTicketsView({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {visibleTickets.map((ticket) => {
-            const qrPayload = JSON.stringify({
-              code: ticket.code,
-              sig: ticket.signature,
-              eventId: ticket.eventId,
-            });
+            // Security: QR Code contains ONLY the opaque unique UUID v4 token (never open PII)
+            const qrPayload = ticket.qrToken || ticket.code;
+            const isUsed = ticket.status === 'USADO' || ticket.checkedIn;
             const matchingEvent = events.find((e) => e.id === ticket.eventId);
             const matchingTier = matchingEvent?.tiers.find(
               (t) =>
+                t.id === ticket.tierId ||
                 t.name.toLowerCase() === ticket.tierName.toLowerCase() ||
                 ticket.tierName.toLowerCase().startsWith(t.name.toLowerCase())
             );
@@ -183,14 +182,16 @@ export function MyTicketsView({
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 font-semibold ${
-                          ticket.checkedIn
-                            ? 'text-[#64748B] dark:text-[#94A3B8]'
-                            : 'text-[#0284C7] dark:text-[#89CFF0]'
+                          isUsed
+                            ? 'text-[#DC2626] dark:text-[#F87171]'
+                            : 'text-[#16A34A] dark:text-[#4ADE80]'
                         }`}
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>
-                          {ticket.checkedIn ? 'Entrada validada' : 'Válido para entrada'}
+                          {isUsed
+                            ? `USADO${ticket.checkedInAt ? ` · ${formatDateTimePt(ticket.checkedInAt)}` : ''}`
+                            : 'VÁLIDO'}
                         </span>
                       </span>
                     </div>
@@ -249,11 +250,11 @@ export function MyTicketsView({
 
                 {/* Perforated QR Stub */}
                 <div className="sm:w-52 p-6 bg-[#EFF8FE] dark:bg-[#101217] border-t sm:border-t-0 sm:border-l border-dashed border-[#CFE7F7] dark:border-[#242834] flex flex-col items-center justify-center gap-3 text-center">
-                  <div className="p-2 rounded-xl bg-white shadow-xs">
+                  <div className={`p-2 rounded-xl bg-white shadow-xs ${isUsed ? 'opacity-50 grayscale' : ''}`}>
                     <QrCodeSvg
                       value={qrPayload}
                       size={132}
-                      label={`Código QR do bilhete ${ticket.code}`}
+                      label={`Código QR único anti-clonagem do bilhete ${ticket.code}`}
                     />
                   </div>
                   <div className="space-y-1 w-full">
@@ -263,20 +264,23 @@ export function MyTicketsView({
                         {ticket.code}
                       </span>
                     </div>
+                    <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8]">
+                      QR único protegido (sem dados pessoais)
+                    </p>
                     <button
                       type="button"
-                      onClick={() => handleCopy(ticket.code)}
+                      onClick={() => handleCopy(qrPayload)}
                       className="inline-flex items-center justify-center gap-1 text-xs font-medium text-[#475569] dark:text-[#94A3B8] hover:text-[#FF5A00] dark:hover:text-[#89CFF0] transition-colors no-print"
                     >
-                      {copiedCode === ticket.code ? (
+                      {copiedCode === qrPayload ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#89CFF0]" />
-                          <span className="text-[#0284C7] dark:text-[#89CFF0]">Copiado</span>
+                          <span className="text-[#0284C7] dark:text-[#89CFF0]">Token copiado</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5" />
-                          <span>Copiar código</span>
+                          <span>Copiar código QR</span>
                         </>
                       )}
                     </button>

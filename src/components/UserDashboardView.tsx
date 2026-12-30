@@ -25,7 +25,10 @@ import type {
   TicketEvent,
 } from '../types';
 import { formatDateTimePt, formatKz } from '../utils/format';
-import { CheckInValidatorView } from './CheckInValidatorView';
+import {
+  CheckInValidatorView,
+  type CheckInOutcome,
+} from './CheckInValidatorView';
 import { EventImage } from './EventImage';
 import { MyTicketsView } from './MyTicketsView';
 import { OrganizerDashboardView } from './OrganizerDashboardView';
@@ -40,13 +43,6 @@ export type UserDashboardTab =
   | 'orders'
   | 'favorites'
   | 'profile';
-
-interface CheckInActionResult {
-  result: 'VALID' | 'ALREADY_USED' | 'INVALID';
-  message: string;
-  signatureVerified?: boolean;
-  ticket?: IssuedTicket;
-}
 
 interface UserDashboardViewProps {
   user: AuthUser;
@@ -80,7 +76,10 @@ interface UserDashboardViewProps {
   onRemoveListing: (listingId: string) => void;
   onReleaseEscrow: (entryId: string) => void;
   onWithdrawEscrow: (entryId: string) => void;
-  onCheckIn: (rawCode: string) => Promise<CheckInActionResult>;
+  onCheckIn: (
+    rawCode: string,
+    expectedEventId?: string
+  ) => Promise<CheckInOutcome>;
   onCreateEvent: (event: TicketEvent) => void;
   onUpdateEvent: (event: TicketEvent) => void;
 }
@@ -129,6 +128,7 @@ export function UserDashboardView({
   onUpdateEvent,
 }: UserDashboardViewProps) {
   const [activeTab, setActiveTab] = useState<UserDashboardTab>(initialTab);
+  const [scannerEventId, setScannerEventId] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -513,9 +513,14 @@ export function UserDashboardView({
           {activeTab === 'validate' && (
             <div className="-mx-4 sm:-mx-6 lg:mx-0">
               <CheckInValidatorView
+                events={events}
                 tickets={tickets}
                 logs={checkInLogs}
+                currentUser={user}
+                authToken={userToken}
+                initialEventId={scannerEventId}
                 onCheckIn={onCheckIn}
+                onOpenOrganizer={() => setActiveTab('organizer')}
               />
             </div>
           )}
@@ -527,9 +532,15 @@ export function UserDashboardView({
                 events={events}
                 orders={orders}
                 tickets={tickets}
+                currentUser={user}
+                authToken={userToken}
                 onCreateEvent={onCreateEvent}
                 onUpdateEvent={onUpdateEvent}
                 onSelectEvent={onSelectEvent}
+                onOpenScanner={(eventId) => {
+                  setScannerEventId(eventId);
+                  setActiveTab('validate');
+                }}
               />
             </div>
           )}

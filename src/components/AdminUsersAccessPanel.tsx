@@ -1,19 +1,29 @@
 import { useMemo, useState } from 'react';
 import {
+  Ban,
   Briefcase,
+  CheckCircle2,
   KeyRound,
   Lock,
+  PauseCircle,
+  Pencil,
   Plus,
   Search,
   Shield,
+  ShieldBan,
   ShieldCheck,
-  SlidersHorizontal,
   Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
-import type { AuthUser, StaffPermission, UserRole } from '../types';
+import type {
+  AuthUser,
+  StaffPermission,
+  UserAccountStatus,
+  UserRole,
+} from '../types';
 import {
+  ACCOUNT_STATUS_META,
   PERMISSION_CATALOG,
   ROLE_META,
   STAFF_ROLE_PRESETS,
@@ -31,6 +41,13 @@ interface AdminUsersAccessPanelProps {
 
 type AccountFilterTab = 'all' | 'admins' | 'staff' | 'clients';
 
+const STATUS_STYLE: Record<UserAccountStatus, string> = {
+  ACTIVE: 'text-[#16A34A] dark:text-[#4ADE80]',
+  SUSPENDED: 'text-[#D97706] dark:text-[#FBBF24]',
+  BLOCKED: 'text-[#EA580C] dark:text-[#FB923C]',
+  BANNED: 'text-[#DC2626] dark:text-[#F87171]',
+};
+
 export function AdminUsersAccessPanel({
   actorRole,
   actorId,
@@ -44,6 +61,7 @@ export function AdminUsersAccessPanel({
   const isAdminLevel = actorRole === 'super_admin' || actorRole === 'admin';
 
   const [tab, setTab] = useState<AccountFilterTab>('all');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | UserAccountStatus>('ALL');
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -60,8 +78,12 @@ export function AdminUsersAccessPanel({
     'manage_campaigns',
   ]);
 
-  // Edit permissions / password modal for an existing user
+  // Full Edit / Moderation modal for an existing user
   const [editingUser, setEditingUser] = useState<AuthUser | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editStatus, setEditStatus] = useState<UserAccountStatus>('ACTIVE');
+  const [editStatusReason, setEditStatusReason] = useState('');
   const [editRole, setEditRole] = useState<'user' | 'organizer' | 'staff' | 'admin'>('staff');
   const [editDepartment, setEditDepartment] = useState('');
   const [editPermissions, setEditPermissions] = useState<StaffPermission[]>([]);
@@ -71,12 +93,14 @@ export function AdminUsersAccessPanel({
     let admins = 0;
     let staff = 0;
     let clients = 0;
+    let restricted = 0;
     for (const u of users) {
       if (u.role === 'admin' || u.role === 'super_admin') admins += 1;
       else if (u.role === 'staff') staff += 1;
       else clients += 1;
+      if (u.status !== 'ACTIVE') restricted += 1;
     }
-    return { all: users.length, admins, staff, clients };
+    return { all: users.length, admins, staff, clients, restricted };
   }, [users]);
 
   const filteredUsers = useMemo(() => {
@@ -85,6 +109,7 @@ export function AdminUsersAccessPanel({
       if (tab === 'admins' && u.role !== 'admin' && u.role !== 'super_admin') return false;
       if (tab === 'staff' && u.role !== 'staff') return false;
       if (tab === 'clients' && u.role !== 'user' && u.role !== 'organizer') return false;
+      if (statusFilter !== 'ALL' && u.status !== statusFilter) return false;
       if (!q) return true;
       return (
         u.name.toLowerCase().includes(q) ||
@@ -93,7 +118,7 @@ export function AdminUsersAccessPanel({
         (u.department || '').toLowerCase().includes(q)
       );
     });
-  }, [users, tab, search]);
+  }, [users, tab, statusFilter, search]);
 
   const toggleNewPerm = (perm: StaffPermission) => {
     setNewPermissions((prev) =>
@@ -154,7 +179,11 @@ export function AdminUsersAccessPanel({
     }
   };
 
-  const handleQuickStatusToggle = async (u: AuthUser) => {
+  const handleQuickModeration = async (
+    u: AuthUser,
+    nextStatus: UserAccountStatus,
+    defaultReason?: string
+  ) => {
     try {
       const res = await fetch(`/api/admin/users/${encodeURIComponent(u.id)}`, {
         method: 'PATCH',
@@ -163,7 +192,8 @@ export function AdminUsersAccessPanel({
           Authorization: `Bearer ${adminToken}`,
         },
         body: JSON.stringify({
-          status: u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE',
+          status: nextStatus,
+          statusReason: nextStatus === 'ACTIVE' ? '' : defaultReason || u.statusReason || '',
         }),
       });
       const data = (await res.json()) as { error?: string };
@@ -171,11 +201,8 @@ export function AdminUsersAccessPanel({
         onError(data.error || 'Operação bloqueada pelas regras de acesso.');
         return;
       }
-      onNotice(
-        u.status === 'ACTIVE'
-          ? `Conta ${u.email} suspensa imediatamente.`
-          : `Conta ${u.email} reactivada.`
-      );
+      const label = ACCOUNT_STATUS_META[nextStatus]?.label || nextStatus;
+      onNotice(`Conta ${u.email} actualizada para: ${label}.`);
       onRefresh();
     } catch {
       onError('Falha ao actualizar estado da conta.');
@@ -193,15 +220,19 @@ export function AdminUsersAccessPanel({
         onError(data.error || 'Não tem permissão para remover esta conta.');
         return;
       }
-      onNotice(`Conta ${u.email} removida da plataforma.`);
+      onNotice(`Conta ${u.email} eliminada permanentemente.`);
       onRefresh();
     } catch {
-      onError('Falha ao remover conta.');
+      onError('Falha ao eliminar conta.');
     }
   };
 
   const openEditModal = (u: AuthUser) => {
     setEditingUser(u);
+    setEditName(u.name);
+    setEditPhone(u.phone);
+    setEditStatus(u.status || 'ACTIVE');
+    setEditStatusReason(u.statusReason || '');
     setEditRole(
       u.role === 'admin' || u.role === 'staff' || u.role === 'organizer'
         ? u.role
@@ -230,6 +261,11 @@ export function AdminUsersAccessPanel({
             Authorization: `Bearer ${adminToken}`,
           },
           body: JSON.stringify({
+            name: editName.trim(),
+            phone: editPhone.trim(),
+            status: editStatus,
+            statusReason:
+              editStatus === 'ACTIVE' ? '' : editStatusReason.trim() || undefined,
             role: editRole,
             department:
               editRole === 'staff' || editRole === 'admin'
@@ -246,10 +282,10 @@ export function AdminUsersAccessPanel({
         return;
       }
       setEditingUser(null);
-      onNotice(`Nível de acesso e permissões de ${editingUser.name} actualizados.`);
+      onNotice(`Conta, estado e permissões de ${editName.trim()} actualizados.`);
       onRefresh();
     } catch {
-      onError('Erro de ligação ao actualizar permissões.');
+      onError('Erro de ligação ao actualizar conta.');
     } finally {
       setSubmitting(false);
     }
@@ -272,17 +308,17 @@ export function AdminUsersAccessPanel({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-bold text-[#0A0A0C] dark:text-white">
-            Utilizadores, Equipa & Segurança de Acessos ({counts.all})
+            Utilizadores, Equipa & Moderação ({counts.all})
           </h2>
           <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-            Crie clientes normais, funcionários com painel próprio e permissões granulares, ou administradores do sistema com controlo rigoroso no servidor.
+            Crie contas, atribua permissões por funcionário e aplique acções imediatas: editar, suspender, bloquear, banir ou eliminar.
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setCreateOpen((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-[#FF5A00] hover:bg-[#E04E00] text-white text-xs font-bold whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-[#FF5A00] hover:bg-[#E04E00] text-white text-xs font-bold whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           {createOpen ? <X className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
           <span>{createOpen ? 'Fechar formulário' : 'Adicionar Conta / Equipa'}</span>
@@ -295,10 +331,10 @@ export function AdminUsersAccessPanel({
           <ShieldCheck className="w-4 h-4 text-[#FF5A00] shrink-0 mt-0.5" />
           <div>
             <p className="font-bold text-[#0A0A0C] dark:text-white">
-              Hierarquia Estrita no Servidor
+              Separação Estrita de Acessos
             </p>
             <p className="text-[#475569] dark:text-[#94A3B8]">
-              Apenas o Master cria ou remove Administradores. Administradores gerem Funcionários e Clientes.
+              Utilizadores normais nunca vêem nem acedem à consola administrativa. Apenas o Master cria Administradores.
             </p>
           </div>
         </div>
@@ -306,10 +342,10 @@ export function AdminUsersAccessPanel({
           <Lock className="w-4 h-4 text-[#0284C7] dark:text-[#89CFF0] shrink-0 mt-0.5" />
           <div>
             <p className="font-bold text-[#0A0A0C] dark:text-white">
-              Validação a Cada Pedido
+              Bloqueio Imediato no Servidor
             </p>
             <p className="text-[#475569] dark:text-[#94A3B8]">
-              Suspender uma conta ou revogar uma permissão entra em vigor imediatamente sem esperar pelo fim da sessão.
+              Contas suspensas, bloqueadas ou banidas são barradas instantaneamente em qualquer pedido autenticado.
             </p>
           </div>
         </div>
@@ -317,10 +353,10 @@ export function AdminUsersAccessPanel({
           <Briefcase className="w-4 h-4 text-[#FF5A00] shrink-0 mt-0.5" />
           <div>
             <p className="font-bold text-[#0A0A0C] dark:text-white">
-              Painéis Próprios de Funcionários
+              Funcionários com Painel Próprio
             </p>
             <p className="text-[#475569] dark:text-[#94A3B8]">
-              Funcionários entram pelo login administrativo e acedem apenas às ferramentas liberadas.
+              Defina exactamente quais os módulos ({PERMISSION_CATALOG.length} disponíveis) que cada funcionário pode operar.
             </p>
           </div>
         </div>
@@ -342,7 +378,6 @@ export function AdminUsersAccessPanel({
             </span>
           </div>
 
-          {/* Role Selector Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
             {(
               [
@@ -459,7 +494,7 @@ export function AdminUsersAccessPanel({
                   placeholder={
                     newRole === 'admin'
                       ? 'Ex.: Administração Executiva'
-                      : 'Ex.: Operações de Bilheteira, Marketing, Financeiro'
+                      : 'Ex.: Operações de Bilheteira, Marketing, Suporte'
                   }
                   className={inputCls}
                 />
@@ -467,18 +502,15 @@ export function AdminUsersAccessPanel({
             )}
           </div>
 
-          {/* Granular Staff Permission Picker + Presets */}
           {newRole === 'staff' && (
             <div className="rounded-xl border border-[#E2EAF0] dark:border-[#232734] bg-[#F8FAFC] dark:bg-[#0C0E14] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold text-[#0A0A0C] dark:text-white">
-                    Permissões do Painel do Funcionário ({newPermissions.length} seleccionadas)
-                  </p>
-                  <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                    Escolha um perfil pronto ou marque exactamente os módulos que este funcionário pode gerir.
-                  </p>
-                </div>
+              <div>
+                <p className="text-xs font-bold text-[#0A0A0C] dark:text-white">
+                  Permissões do Painel do Funcionário ({newPermissions.length} seleccionadas)
+                </p>
+                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
+                  Escolha um perfil pronto ou marque exactamente os módulos que este funcionário pode gerir.
+                </p>
               </div>
 
               <div className="flex flex-wrap gap-1.5">
@@ -549,15 +581,15 @@ export function AdminUsersAccessPanel({
         </form>
       )}
 
-      {/* Filter Tabs + Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Filter Tabs + Status Filter + Search */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
               { id: 'all', label: `Todos (${counts.all})` },
               ...(isAdminLevel
                 ? [
-                    { id: 'admins' as const, label: `Administradores (${counts.admins})` },
+                    { id: 'admins' as const, label: `Admins (${counts.admins})` },
                     { id: 'staff' as const, label: `Funcionários (${counts.staff})` },
                   ]
                 : []),
@@ -568,7 +600,7 @@ export function AdminUsersAccessPanel({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`px-3 h-8 rounded-lg text-xs font-semibold border transition-colors ${
+              className={`px-3 h-8 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
                 tab === item.id
                   ? 'bg-[#0A0A0C] dark:bg-[#89CFF0] text-white dark:text-[#0A0A0C] border-transparent'
                   : 'border-[#E2E8F0] dark:border-[#2A2E38] text-[#475569] dark:text-[#CBD5E1]'
@@ -579,22 +611,39 @@ export function AdminUsersAccessPanel({
           ))}
         </div>
 
-        <div className="relative sm:w-64">
-          <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filtrar nome, e-mail, área..."
-            className={`${inputCls} pl-9`}
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(e.target.value as 'ALL' | UserAccountStatus)
+            }
+            aria-label="Filtrar por estado da conta"
+            className="h-9 px-3 rounded-xl border border-[#DCEBF6] dark:border-[#282D3A] bg-[#F7FBFE] dark:bg-[#0A0A0C] text-xs font-semibold text-[#0A0A0C] dark:text-white focus:outline-none focus:border-[#FF5A00]"
+          >
+            <option value="ALL">Todos estados ({counts.restricted} restritas)</option>
+            <option value="ACTIVE">Activas</option>
+            <option value="SUSPENDED">Suspensas</option>
+            <option value="BLOCKED">Bloqueadas</option>
+            <option value="BANNED">Banidas</option>
+          </select>
+
+          <div className="relative sm:w-56">
+            <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filtrar nome, e-mail, área..."
+              className="h-9 w-full pl-8 pr-3 rounded-xl border border-[#DCEBF6] dark:border-[#282D3A] bg-[#F7FBFE] dark:bg-[#0A0A0C] text-xs text-[#0A0A0C] dark:text-white focus:outline-none focus:border-[#FF5A00]"
+            />
+          </div>
         </div>
       </div>
 
       {/* Accounts Table */}
       {filteredUsers.length === 0 ? (
         <div className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-[#F8FAFC] dark:bg-[#13161E] p-8 text-center text-sm text-[#64748B] dark:text-[#94A3B8]">
-          Nenhuma conta encontrada neste filtro. Utilize o botão acima para adicionar clientes, funcionários ou administradores.
+          Nenhuma conta encontrada neste filtro.
         </div>
       ) : (
         <div className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] overflow-x-auto">
@@ -605,7 +654,7 @@ export function AdminUsersAccessPanel({
                 <th className="py-3 px-4">Nível de Acesso</th>
                 <th className="py-3 px-4">Permissões / Área</th>
                 <th className="py-3 px-4">Estado</th>
-                <th className="py-3 px-4 text-right">Acções</th>
+                <th className="py-3 px-4 text-right">Moderação & CRUD</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E8EDF2] dark:divide-[#232734]">
@@ -613,6 +662,9 @@ export function AdminUsersAccessPanel({
                 const editable = canManageTarget(u);
                 const roleMeta = ROLE_META[u.role] || ROLE_META.user;
                 const permCount = u.permissions?.length || 0;
+                const statusMeta =
+                  ACCOUNT_STATUS_META[u.status] || ACCOUNT_STATUS_META.ACTIVE;
+
                 return (
                   <tr
                     key={u.id}
@@ -645,14 +697,14 @@ export function AdminUsersAccessPanel({
                     </td>
                     <td className="py-3 px-4 text-xs text-[#475569] dark:text-[#CBD5E1]">
                       {u.role === 'admin' || u.role === 'super_admin' ? (
-                        <span>{u.department || 'Administração'} · Acesso amplo</span>
+                        <span>{u.department || 'Administração'} · Acesso total</span>
                       ) : u.role === 'staff' ? (
                         <div className="space-y-0.5">
                           <p className="font-medium text-[#0A0A0C] dark:text-white">
                             {u.department || 'Operações'} · {permCount}{' '}
                             {permCount === 1 ? 'módulo' : 'módulos'}
                           </p>
-                          <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] max-w-[260px] truncate">
+                          <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] max-w-[230px] truncate">
                             {(u.permissions || [])
                               .map(
                                 (pid) =>
@@ -667,41 +719,95 @@ export function AdminUsersAccessPanel({
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
-                      <span
-                        className={
-                          u.status === 'ACTIVE'
-                            ? 'text-[#16A34A] dark:text-[#4ADE80]'
-                            : 'text-[#DC2626] dark:text-[#F87171]'
-                        }
-                      >
-                        {u.status === 'ACTIVE' ? 'Activo' : 'Suspenso'}
-                      </span>
+                    <td className="py-3 px-4 text-xs whitespace-nowrap">
+                      <p className={`font-bold ${STATUS_STYLE[u.status] || STATUS_STYLE.ACTIVE}`}>
+                        {statusMeta.label}
+                      </p>
+                      {u.status !== 'ACTIVE' && u.statusReason && (
+                        <p
+                          title={u.statusReason}
+                          className="text-[10px] text-[#64748B] dark:text-[#94A3B8] max-w-[140px] truncate"
+                        >
+                          {u.statusReason}
+                        </p>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       {editable ? (
-                        <div className="inline-flex items-center gap-1.5">
+                        <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => openEditModal(u)}
                             className="inline-flex items-center gap-1 px-2.5 h-7 rounded-lg border border-[#CFE7F7] dark:border-[#2A2E38] bg-[#EFF8FE] dark:bg-[#0E1016] text-xs font-semibold text-[#0A0A0C] dark:text-[#89CFF0] hover:border-[#FF5A00]"
-                            title="Gerir nível de acesso e permissões"
+                            title="Editar dados, estado e permissões"
                           >
-                            <SlidersHorizontal className="w-3 h-3 text-[#FF5A00]" />
-                            <span>Acessos</span>
+                            <Pencil className="w-3 h-3 text-[#FF5A00]" />
+                            <span>Editar</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleQuickStatusToggle(u)}
-                            className="px-2.5 h-7 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E38] text-xs font-semibold text-[#0A0A0C] dark:text-white hover:border-[#FF5A00]"
-                          >
-                            {u.status === 'ACTIVE' ? 'Suspender' : 'Activar'}
-                          </button>
+
+                          {u.status !== 'ACTIVE' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleQuickModeration(u, 'ACTIVE')}
+                              title="Reactivar conta"
+                              className="inline-flex items-center gap-1 px-2 h-7 rounded-lg border border-[#BBF7D0] dark:border-[#166534] bg-[#F0FDF4] dark:bg-[#0D2818] text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80]"
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Activar</span>
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleQuickModeration(
+                                    u,
+                                    'SUSPENDED',
+                                    'Suspensão preventiva pela administração.'
+                                  )
+                                }
+                                title="Suspender conta"
+                                className="p-1.5 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E38] text-[#D97706] hover:border-[#D97706]"
+                              >
+                                <PauseCircle className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleQuickModeration(
+                                    u,
+                                    'BLOCKED',
+                                    'Conta bloqueada por segurança.'
+                                  )
+                                }
+                                title="Bloquear conta"
+                                className="p-1.5 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E38] text-[#EA580C] hover:border-[#EA580C]"
+                              >
+                                <ShieldBan className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleQuickModeration(
+                                    u,
+                                    'BANNED',
+                                    'Banimento permanente por violação de termos.'
+                                  )
+                                }
+                                title="Banir conta"
+                                className="p-1.5 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E38] text-[#DC2626] hover:border-[#DC2626]"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleDeleteUser(u)}
-                            aria-label={`Remover ${u.name}`}
-                            className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#DC2626]"
+                            aria-label={`Eliminar ${u.name}`}
+                            title="Eliminar conta"
+                            className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2] dark:hover:bg-[#2A1215]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -721,7 +827,7 @@ export function AdminUsersAccessPanel({
         </div>
       )}
 
-      {/* Modal: Edit User Role, Granular Staff Permissions & Password Reset */}
+      {/* Modal: Full CRUD + Account Moderation + Staff Permissions + Password Reset */}
       {editingUser && (
         <div
           role="dialog"
@@ -733,12 +839,12 @@ export function AdminUsersAccessPanel({
         >
           <form
             onSubmit={handleSaveEditUser}
-            className="w-full max-w-[640px] max-h-[88vh] overflow-y-auto rounded-2xl border border-[#DCEBF6] dark:border-[#282D3A] bg-white dark:bg-[#13161E] p-6 space-y-4 shadow-2xl"
+            className="w-full max-w-[680px] max-h-[90vh] overflow-y-auto rounded-2xl border border-[#DCEBF6] dark:border-[#282D3A] bg-white dark:bg-[#13161E] p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[11px] font-mono font-semibold text-[#0284C7] dark:text-[#89CFF0]">
-                  CONTROLO RIGOROSO DE ACESSOS
+                  EDITAR CONTA, MODERAÇÃO & PERMISSÕES
                 </p>
                 <h3 className="font-display text-lg font-bold text-[#0A0A0C] dark:text-white">
                   {editingUser.name}
@@ -757,6 +863,51 @@ export function AdminUsersAccessPanel({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
+                  Nome completo
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
+                  Telemóvel Angola
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  className={`${inputCls} font-mono`}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
+                  Estado da conta
+                </label>
+                <select
+                  value={editStatus}
+                  onChange={(e) =>
+                    setEditStatus(e.target.value as UserAccountStatus)
+                  }
+                  className={inputCls}
+                >
+                  <option value="ACTIVE">Activa (Acesso normal)</option>
+                  <option value="SUSPENDED">Suspensa (Temporariamente)</option>
+                  <option value="BLOCKED">Bloqueada (Segurança)</option>
+                  <option value="BANNED">Banida (Permanente)</option>
+                </select>
+              </div>
+
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
                   Nível de acesso
@@ -781,8 +932,24 @@ export function AdminUsersAccessPanel({
                 </select>
               </div>
 
+              {editStatus !== 'ACTIVE' && (
+                <div className="sm:col-span-2 space-y-1">
+                  <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
+                    Motivo da suspensão / bloqueio / banimento (exibido ao tentar entrar)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={240}
+                    value={editStatusReason}
+                    onChange={(e) => setEditStatusReason(e.target.value)}
+                    placeholder="Ex.: Actividade suspeita na revenda de bilhetes"
+                    className={inputCls}
+                  />
+                </div>
+              )}
+
               {(editRole === 'staff' || editRole === 'admin') && (
-                <div className="space-y-1">
+                <div className="sm:col-span-2 space-y-1">
                   <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
                     Departamento / Cargo
                   </label>
@@ -801,7 +968,7 @@ export function AdminUsersAccessPanel({
             {editRole === 'staff' && (
               <div className="rounded-xl border border-[#E2EAF0] dark:border-[#232734] bg-[#F8FAFC] dark:bg-[#0A0A0C] p-4 space-y-2.5">
                 <p className="text-xs font-bold text-[#0A0A0C] dark:text-white">
-                  Módulos permitidos no Painel do Funcionário
+                  Módulos permitidos no Painel do Funcionário ({editPermissions.length})
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {PERMISSION_CATALOG.map((perm) => {
@@ -860,7 +1027,7 @@ export function AdminUsersAccessPanel({
                 disabled={submitting}
                 className="px-5 h-9 rounded-xl bg-[#FF5A00] hover:bg-[#E04E00] disabled:opacity-60 text-white text-xs font-bold"
               >
-                {submitting ? 'A guardar...' : 'Aplicar políticas de acesso'}
+                {submitting ? 'A guardar...' : 'Guardar alterações'}
               </button>
             </div>
           </form>

@@ -62,6 +62,7 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
       await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions JSONB`;
       await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS department TEXT`;
       await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS created_by TEXT`;
+      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS status_reason TEXT`;
 
       await sql`
         CREATE TABLE IF NOT EXISTS admin_credentials (
@@ -134,9 +135,13 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
           actor_email TEXT NOT NULL,
           action TEXT NOT NULL,
           target TEXT NOT NULL,
+          severity TEXT NOT NULL DEFAULT 'info',
+          category TEXT NOT NULL DEFAULT 'system',
           created_at TEXT NOT NULL
         )
       `;
+      await sql`ALTER TABLE admin_audit_logs ADD COLUMN IF NOT EXISTS severity TEXT NOT NULL DEFAULT 'info'`;
+      await sql`ALTER TABLE admin_audit_logs ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'system'`;
 
       await sql`
         CREATE TABLE IF NOT EXISTS platform_partners (
@@ -165,6 +170,140 @@ export async function ensureNeonSchema(initialMcxEntityCode: string): Promise<vo
           avatar_url TEXT,
           featured BOOLEAN NOT NULL DEFAULT false,
           active BOOLEAN NOT NULL DEFAULT true,
+          created_at TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS ticket_inventory (
+          id TEXT PRIMARY KEY,
+          event_id TEXT NOT NULL,
+          tier_id TEXT NOT NULL,
+          tier_name TEXT NOT NULL,
+          owner_user_id TEXT,
+          quantidade_total INTEGER NOT NULL,
+          quantidade_vendida INTEGER NOT NULL DEFAULT 0,
+          quantidade_reservada INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'ATIVO',
+          updated_at TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS issued_tickets (
+          id TEXT PRIMARY KEY,
+          qr_token TEXT NOT NULL UNIQUE,
+          code TEXT NOT NULL UNIQUE,
+          signature TEXT NOT NULL,
+          order_id TEXT NOT NULL,
+          mcx_reference TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          event_title TEXT NOT NULL,
+          event_date TEXT NOT NULL,
+          event_venue TEXT NOT NULL,
+          event_city TEXT NOT NULL,
+          tier_id TEXT NOT NULL,
+          tier_name TEXT NOT NULL,
+          unit_price_kz INTEGER NOT NULL,
+          holder_name TEXT NOT NULL,
+          holder_email TEXT NOT NULL,
+          holder_phone TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'VALIDO',
+          issued_at TEXT NOT NULL,
+          checked_in_at TEXT,
+          checked_in_by TEXT,
+          source TEXT NOT NULL DEFAULT 'official',
+          seller_name TEXT
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS checkin_logs (
+          id TEXT PRIMARY KEY,
+          ticket_code TEXT NOT NULL,
+          holder_name TEXT NOT NULL,
+          event_id TEXT,
+          event_title TEXT NOT NULL,
+          tier_name TEXT NOT NULL,
+          result TEXT NOT NULL,
+          scanned_at TEXT NOT NULL,
+          scanned_by TEXT,
+          first_used_at TEXT,
+          note TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS event_waitlist (
+          id TEXT PRIMARY KEY,
+          event_id TEXT NOT NULL,
+          event_title TEXT NOT NULL,
+          tier_id TEXT,
+          tier_name TEXT,
+          name TEXT NOT NULL,
+          contact TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS system_notifications (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          message TEXT NOT NULL,
+          type TEXT NOT NULL DEFAULT 'info',
+          audience TEXT NOT NULL DEFAULT 'all',
+          target_user_id TEXT,
+          target_user_email TEXT,
+          cta_label TEXT,
+          cta_url TEXT,
+          active BOOLEAN NOT NULL DEFAULT true,
+          read_by_user_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS site_content (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_by TEXT,
+          updated_at TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS promo_campaigns (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          subtitle TEXT,
+          cta_label TEXT,
+          target_event_id TEXT,
+          external_url TEXT,
+          image_url TEXT,
+          kind TEXT NOT NULL DEFAULT 'banner',
+          target_screen TEXT NOT NULL DEFAULT 'all',
+          behavior TEXT NOT NULL DEFAULT 'slide',
+          accent_tone TEXT NOT NULL DEFAULT 'orange',
+          auto_hide_seconds INTEGER NOT NULL DEFAULT 0,
+          impressions INTEGER NOT NULL DEFAULT 0,
+          clicks INTEGER NOT NULL DEFAULT 0,
+          active BOOLEAN NOT NULL DEFAULT true,
+          created_at TEXT NOT NULL
+        )
+      `;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS page_visits (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          page TEXT NOT NULL,
+          path TEXT NOT NULL,
+          event_id TEXT,
+          user_id TEXT,
+          device_type TEXT NOT NULL DEFAULT 'desktop',
+          referrer TEXT,
           created_at TEXT NOT NULL
         )
       `;

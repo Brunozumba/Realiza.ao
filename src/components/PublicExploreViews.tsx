@@ -13,9 +13,10 @@ import {
   Sparkles,
   Ticket,
 } from 'lucide-react';
-import type { ResaleListing, TicketEvent } from '../types';
+import type { ResaleListing, SiteContentMap, TicketEvent } from '../types';
 import { formatKz } from '../utils/format';
 import { getEventPriceTrend } from '../utils/media';
+import { getSiteText } from '../utils/siteContent';
 import { EventImage } from './EventImage';
 import { PriceChangeTag } from './PriceChangeTag';
 
@@ -47,12 +48,14 @@ function getMonthGroupLabel(isoDate: string): string {
  * ========================================================================== */
 interface AgendaPublicViewProps {
   events: TicketEvent[];
+  siteContent?: SiteContentMap;
   onSelectEvent: (event: TicketEvent) => void;
   onQuickBuyEvent: (event: TicketEvent) => void;
 }
 
 export function AgendaPublicView({
   events,
+  siteContent,
   onSelectEvent,
   onQuickBuyEvent,
 }: AgendaPublicViewProps) {
@@ -86,10 +89,14 @@ export function AgendaPublicView({
             Programação oficial realiza.ao
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0A0A0C] dark:text-white">
-            Agenda de Eventos
+            {getSiteText(siteContent, 'agenda_title', 'Agenda de Eventos em Angola')}
           </h1>
           <p className="text-sm text-[#64748B] dark:text-[#94A3B8] max-w-2xl">
-            Consulte todas as datas confirmadas por ordem cronológica, compare lotações e garanta o seu lugar com pagamento Multicaixa Express.
+            {getSiteText(
+              siteContent,
+              'agenda_subtitle',
+              'Filtre por cidade e categoria para planear concertos, festivais, jogos e conferências nos próximos meses.'
+            )}
           </p>
         </div>
 
@@ -244,6 +251,7 @@ export function AgendaPublicView({
 interface OfertasPublicViewProps {
   events: TicketEvent[];
   resaleListings: ResaleListing[];
+  siteContent?: SiteContentMap;
   onSelectEvent: (event: TicketEvent) => void;
   onQuickBuyEvent: (event: TicketEvent) => void;
   onGoToSell: () => void;
@@ -252,6 +260,7 @@ interface OfertasPublicViewProps {
 export function OfertasPublicView({
   events,
   resaleListings,
+  siteContent,
   onSelectEvent,
   onQuickBuyEvent,
   onGoToSell,
@@ -299,10 +308,18 @@ export function OfertasPublicView({
             <span>Marketplace SafeTicket · Reemissão QR garantida</span>
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0A0A0C] dark:text-white">
-            Ofertas e Revenda Verificada
+            {getSiteText(
+              siteContent,
+              'ofertas_title',
+              'Ofertas & Revenda Verificada SafeTicket'
+            )}
           </h1>
           <p className="text-sm text-[#64748B] dark:text-[#94A3B8] max-w-2xl">
-            Bilhetes anunciados por fãs abaixo do preço oficial com transferência imediata de titularidade e protecção total via Multicaixa Express.
+            {getSiteText(
+              siteContent,
+              'ofertas_subtitle',
+              'Bilhetes verificados com novo QR Code criptográfico, transferência instantânea e custódia protegida até ao dia do evento.'
+            )}
           </p>
         </div>
 
@@ -455,7 +472,9 @@ export function OfertasPublicView({
           onClick={onGoToSell}
           className="inline-flex items-center justify-center gap-2 px-5 h-10 rounded-full bg-[#FF5A00] hover:bg-[#E04E00] text-white text-xs font-bold whitespace-nowrap shrink-0"
         >
-          <span>Anunciar meu bilhete</span>
+          <span>
+            {getSiteText(siteContent, 'ofertas_cta_button', 'Anunciar meu bilhete')}
+          </span>
           <ArrowRight className="w-4 h-4" />
         </button>
       </div>
@@ -467,6 +486,7 @@ export function OfertasPublicView({
  * 3. COMO FUNCIONA & GARANTIA SAFETICKET (Público para todos os visitantes)
  * ========================================================================== */
 interface ComoFuncionaPublicViewProps {
+  siteContent?: SiteContentMap;
   onExploreEvents: () => void;
   onOpenUserPanel: () => void;
 }
@@ -491,6 +511,7 @@ const FAQ_ITEMS = [
 ];
 
 export function ComoFuncionaPublicView({
+  siteContent,
   onExploreEvents,
   onOpenUserPanel,
 }: ComoFuncionaPublicViewProps) {
@@ -504,10 +525,18 @@ export function ComoFuncionaPublicView({
           Transparência e segurança realiza.ao
         </p>
         <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-[#0A0A0C] dark:text-white [text-wrap:balance]">
-          Compre, entre e revenda bilhetes sem filas nem riscos
+          {getSiteText(
+            siteContent,
+            'how_title',
+            'Bilheteira digital segura, do pagamento à portaria'
+          )}
         </h1>
         <p className="text-sm sm:text-base text-[#64748B] dark:text-[#94A3B8] leading-relaxed">
-          A realiza.ao liga fãs, promotores e recintos em Angola através de bilheteira digital assinada, pagamento imediato via Multicaixa Express e custódia SafeTicket.
+          {getSiteText(
+            siteContent,
+            'how_subtitle',
+            'A realiza.ao protege compradores, revendedores e produtores com Multicaixa Express, custódia SafeTicket e validação QR anti-clonagem.'
+          )}
         </p>
       </div>
 
@@ -578,7 +607,13 @@ export function ComoFuncionaPublicView({
             onClick={onExploreEvents}
             className="inline-flex items-center gap-2 px-5 h-11 rounded-full bg-[#FF5A00] hover:bg-[#E04E00] text-white text-sm font-bold whitespace-nowrap"
           >
-            <span>Explorar Eventos</span>
+            <span>
+              {getSiteText(
+                siteContent,
+                'how_cta_button',
+                'Explorar eventos disponíveis'
+              )}
+            </span>
             <ArrowRight className="w-4 h-4" />
           </button>
           <button

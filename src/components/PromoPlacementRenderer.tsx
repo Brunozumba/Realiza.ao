@@ -111,11 +111,16 @@ export function PromoPlacementRenderer({
     [matching]
   );
   const banners = useMemo(
-    () => matching.filter((c) => c.kind === 'banner' && c.behavior !== 'sticky_bar'),
+    () =>
+      matching.filter(
+        (c) =>
+          (c.kind === 'banner' || c.kind === 'cta_bar') &&
+          c.behavior !== 'sticky_bar'
+      ),
     [matching]
   );
   const flyers = useMemo(
-    () => matching.filter((c) => c.kind === 'flyer'),
+    () => matching.filter((c) => c.kind === 'flyer' || c.kind === 'ad_spotlight'),
     [matching]
   );
   const floatingCards = useMemo(
@@ -126,6 +131,24 @@ export function PromoPlacementRenderer({
     () => matching.find((c) => c.kind === 'popup') || null,
     [matching]
   );
+
+  // Track unique impressions per session for displayed campaigns
+  useEffect(() => {
+    for (const c of matching) {
+      const storageKey = `realiza_imp_${c.id}`;
+      try {
+        if (window.sessionStorage.getItem(storageKey)) continue;
+        window.sessionStorage.setItem(storageKey, '1');
+      } catch {
+        // proceed silently if sessionStorage unavailable
+      }
+      fetch(`/api/campaigns/${encodeURIComponent(c.id)}/track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event: 'impression' }),
+      }).catch(() => {});
+    }
+  }, [matching]);
 
   // Auto-disappear timer for campaigns configured with autoHideSeconds > 0
   useEffect(() => {
@@ -159,6 +182,12 @@ export function PromoPlacementRenderer({
   };
 
   const handleAction = (campaign: PromoCampaign) => {
+    fetch(`/api/campaigns/${encodeURIComponent(campaign.id)}/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ event: 'click' }),
+    }).catch(() => {});
+
     if (campaign.targetEventId) {
       const target = events.find((e) => e.id === campaign.targetEventId);
       if (target) {

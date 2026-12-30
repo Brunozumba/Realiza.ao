@@ -1,13 +1,20 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
+  BellRing,
   Calendar,
   Check,
+  CheckCircle2,
   Clock,
   Expand,
+  Flame,
   Heart,
+  Loader2,
   MapPin,
+  MessageCircle,
   Minus,
+  PauseCircle,
   Plus,
   ShieldCheck,
   Star,
@@ -16,6 +23,13 @@ import {
 } from 'lucide-react';
 import type { CartItem, ResaleListing, TicketEvent } from '../types';
 import { formatKz } from '../utils/format';
+import {
+  buildSafeWhatsAppUrl,
+  formatScarcityMessage,
+  getTierStock,
+  isTierInScarcity,
+  resolveEventSalesConfig,
+} from '../utils/ticketing';
 import { EventImage } from './EventImage';
 import { PriceChangeTag } from './PriceChangeTag';
 
@@ -40,6 +54,42 @@ export function EventDetailView({
   onAddToCart,
   onSellForEvent,
 }: EventDetailViewProps) {
+  const salesConfig = useMemo(() => resolveEventSalesConfig(event), [event]);
+
+  const tiersWithStock = useMemo(
+    () =>
+      event.tiers.map((tier) => {
+        const stock = getTierStock(tier);
+        const scarcity = isTierInScarcity(stock, salesConfig);
+        return { tier, stock, scarcity };
+      }),
+    [event.tiers, salesConfig]
+  );
+
+  const officialSummary = useMemo(() => {
+    const totalAvailable = tiersWithStock.reduce(
+      (sum, item) => sum + (item.stock.status === 'ATIVO' ? item.stock.disponiveis : 0),
+      0
+    );
+    const allSoldOut =
+      tiersWithStock.length > 0 &&
+      tiersWithStock.every((item) => item.stock.status === 'ESGOTADO');
+    const allUnavailable =
+      tiersWithStock.length > 0 &&
+      tiersWithStock.every((item) => item.stock.status !== 'ATIVO' || item.stock.disponiveis === 0);
+    const scarcityTiers = tiersWithStock.filter((item) => item.scarcity);
+    const lowestScarcity = scarcityTiers.sort(
+      (a, b) => a.stock.disponiveis - b.stock.disponiveis
+    )[0];
+    return {
+      totalAvailable,
+      allSoldOut,
+      allUnavailable,
+      hasScarcity: scarcityTiers.length > 0,
+      lowestScarcity,
+    };
+  }, [tiersWithStock]);
+
   const activeListings = useMemo(
     () =>
       resaleListings
@@ -54,22 +104,52 @@ export function EventDetailView({
   );
 
   const [marketTab, setMarketTab] = useState<'resale' | 'official'>(() =>
-    activeListings.length > 0 ? 'resale' : 'official'
+    activeListings.length > 0 && !officialSummary.allSoldOut ? 'resale' : 'official'
   );
   const [previewArtwork, setPreviewArtwork] = useState<{
     src: string;
     title: string;
   } | null>(null);
 
+  // Waitlist form state (Module 3: Sold-out alternative CTA)
+  const [waitlistName, setWaitlistName] = useState('');
+  const [waitlistContact, setWaitlistContact] = useState('');
+  const [waitlistSubmitting, setWaitlistSubmitting] = useState(false);
+  const [waitlistFeedback, setWaitlistFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   const [resaleQtyById, setResaleQtyById] = useState<Record<string, number>>({});
   const [tierQuantities, setTierQuantities] = useState<Record<string, number>>(() => {
     const initial: Record<string, number> = {};
-    const firstAvailable = event.tiers.find((t) => t.capacity - t.sold > 0);
+    const firstAvailable = event.tiers.find((t) => {
+      const s = getTierStock(t);
+      return s.status === 'ATIVO' && s.disponiveis > 0;
+    });
     if (firstAvailable) {
       initial[firstAvailable.id] = 1;
     }
     return initial;
   });
+
+  // Clamp quantities whenever live inventory updates (e.g. another buyer finishes checkout)
+  useEffect(() => {
+    setTierQuantities((prev) => {
+      let changed = false;
+      const next: Record<string, number> = { ...prev };
+      for (const { tier, stock } of tiersWithStock) {
+        const cur = next[tier.id] || 0;
+        const maxAllowed =
+          stock.status === 'ATIVO' ? Math.min(10, stock.disponiveis) : 0;
+        if (cur > maxAllowed) {
+          next[tier.id] = maxAllowed;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [tiersWithStock]);
 
   const updateTierQty = (tierId: string, delta: number, maxAvailable: number) => {
     setTierQuantities((prev) => {
@@ -78,6 +158,51 @@ export function EventDetailView({
       const next = Math.max(0, Math.min(maxPerOrder, current + delta));
       return { ...prev, [tierId]: next };
     });
+  };
+
+  const handleJoinWaitlist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWaitlistFeedback(null);
+    if (waitlistName.trim().length < 2 || waitlistContact.trim().length < 5) {
+      setWaitlistFeedback({
+        type: 'error',
+        text: 'Preencha o seu nome e um contacto (telemóvel ou e-mail) válido.',
+      });
+      return;
+    }
+    setWaitlistSubmitting(true);
+    try {
+      const res = await fetch(`/api/events/${encodeURIComponent(event.id)}/waitlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: waitlistName.trim(),
+          contact: waitlistContact.trim(),
+          eventTitle: event.title,
+        }),
+      });
+      const data = (await res.json()) as { entry?: { id: string }; error?: string };
+      if (!res.ok || !data.entry) {
+        setWaitlistFeedback({
+          type: 'error',
+          text: data.error || 'Não foi possível registar o seu contacto na lista de espera.',
+        });
+      } else {
+        setWaitlistName('');
+        setWaitlistContact('');
+        setWaitlistFeedback({
+          type: 'success',
+          text: 'Contacto registado na Lista de Espera! Avisaremos assim que libertarem novos bilhetes.',
+        });
+      }
+    } catch {
+      setWaitlistFeedback({
+        type: 'error',
+        text: 'Sem ligação ao servidor. Tente novamente dentro de instantes.',
+      });
+    } finally {
+      setWaitlistSubmitting(false);
+    }
   };
 
   const getResaleQty = (listing: ResaleListing) =>
@@ -108,8 +233,9 @@ export function EventDetailView({
 
   const selectedOfficialItems = useMemo<CartItem[]>(() => {
     const list: CartItem[] = [];
-    for (const tier of event.tiers) {
-      const qty = tierQuantities[tier.id] || 0;
+    for (const { tier, stock } of tiersWithStock) {
+      if (stock.status !== 'ATIVO' || stock.disponiveis <= 0) continue;
+      const qty = Math.min(stock.disponiveis, tierQuantities[tier.id] || 0);
       if (qty > 0) {
         list.push({
           eventId: event.id,
@@ -127,7 +253,7 @@ export function EventDetailView({
       }
     }
     return list;
-  }, [event, tierQuantities]);
+  }, [event, tiersWithStock, tierQuantities]);
 
   const officialCount = selectedOfficialItems.reduce((sum, i) => sum + i.quantity, 0);
   const officialSubtotalKz = selectedOfficialItems.reduce(
@@ -136,6 +262,19 @@ export function EventDetailView({
   );
   const officialFeeKz = Math.round(officialSubtotalKz * SERVICE_FEE_RATE);
   const officialTotalKz = officialSubtotalKz + officialFeeKz;
+
+  const selectedHasScarcity = useMemo(
+    () =>
+      selectedOfficialItems.some((item) =>
+        tiersWithStock.some((t) => t.tier.id === item.tierId && t.scarcity)
+      ),
+    [selectedOfficialItems, tiersWithStock]
+  );
+
+  const safeWhatsappUrl = useMemo(
+    () => buildSafeWhatsAppUrl(salesConfig.whatsappContact, event.title),
+    [salesConfig.whatsappContact, event.title]
+  );
 
   const avgRating =
     activeListings.length > 0
@@ -362,6 +501,47 @@ export function EventDetailView({
                   Bilheteira Oficial ({event.tiers.length})
                 </button>
               </div>
+
+              {/* Dynamic Top-Level Scarcity or Sold-Out Status Strip */}
+              {officialSummary.allSoldOut ? (
+                <div
+                  role="status"
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#FEF2F2] dark:bg-[#2A1215] border border-[#FECACA] dark:border-[#7F1D1D] text-xs font-semibold text-[#B91C1C] dark:text-[#FCA5A5]"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>BILHETEIRA OFICIAL ESGOTADA</span>
+                  </span>
+                  {salesConfig.acao_quando_esgotado === 'WAITLIST' && (
+                    <button
+                      type="button"
+                      onClick={() => setMarketTab('official')}
+                      className="underline font-bold whitespace-nowrap"
+                    >
+                      Entrar na Lista de Espera
+                    </button>
+                  )}
+                </div>
+              ) : (
+                officialSummary.hasScarcity &&
+                officialSummary.lowestScarcity && (
+                  <div
+                    role="status"
+                    className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#FFF5EE] dark:bg-[#291409] border border-[#FDBA74] dark:border-[#9A3412] text-xs font-semibold text-[#C2410C] dark:text-[#FDBA74]"
+                  >
+                    <Flame className="w-4 h-4 text-[#FF5A00] shrink-0" />
+                    <span className="min-w-0">
+                      <strong className="text-[#0A0A0C] dark:text-white">
+                        {officialSummary.lowestScarcity.tier.name}:
+                      </strong>{' '}
+                      {formatScarcityMessage(
+                        officialSummary.lowestScarcity.stock.disponiveis,
+                        salesConfig
+                      )}
+                    </span>
+                  </div>
+                )
+              )}
             </div>
 
             {/* TAB 1: FAN-TO-FAN RESALE LISTINGS */}
@@ -562,15 +742,30 @@ export function EventDetailView({
             {marketTab === 'official' && (
               <div className="space-y-6">
                 <div className="divide-y divide-[#E2EAF0] dark:divide-[#242834]">
-                  {event.tiers.map((tier) => {
-                    const available = Math.max(0, tier.capacity - tier.sold);
+                  {tiersWithStock.map(({ tier, stock, scarcity }) => {
+                    const available = stock.disponiveis;
                     const qty = tierQuantities[tier.id] || 0;
-                    const soldOut = available === 0;
+                    const isSoldOut = stock.status === 'ESGOTADO';
+                    const isPaused = stock.status === 'PAUSADO';
+                    const isBlocked = isSoldOut || isPaused || available === 0;
+                    const soldPct =
+                      stock.quantidade_total > 0
+                        ? Math.min(
+                            100,
+                            Math.round(
+                              ((stock.quantidade_vendida + stock.quantidade_reservada) /
+                                stock.quantidade_total) *
+                                100
+                            )
+                          )
+                        : 100;
 
                     return (
                       <div
                         key={tier.id}
-                        className="py-4 first:pt-0 last:pb-0 space-y-3"
+                        className={`py-4 first:pt-0 last:pb-0 space-y-3 ${
+                          isSoldOut ? 'opacity-80' : ''
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-4">
                           <div className="flex items-start gap-3 min-w-0">
@@ -595,9 +790,22 @@ export function EventDetailView({
                               </button>
                             )}
                             <div className="space-y-1 min-w-0">
-                              <p className="text-[15px] font-semibold text-[#0A0A0C] dark:text-white">
-                                {tier.name}
-                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-[15px] font-semibold text-[#0A0A0C] dark:text-white">
+                                  {tier.name}
+                                </p>
+                                {isSoldOut && (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FEE2E2] dark:bg-[#3A161A] text-[#B91C1C] dark:text-[#FCA5A5] text-[10px] font-bold tracking-wide uppercase">
+                                    ESGOTADO
+                                  </span>
+                                )}
+                                {isPaused && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FEF3C7] dark:bg-[#33240B] text-[#92400E] dark:text-[#FCD34D] text-[10px] font-bold tracking-wide uppercase">
+                                    <PauseCircle className="w-3 h-3" />
+                                    <span>PAUSADO</span>
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-xs leading-relaxed text-[#525866] dark:text-[#94A3B8]">
                                 {tier.description}
                               </p>
@@ -621,95 +829,272 @@ export function EventDetailView({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-4">
-                          <span
-                            className={`text-xs tabular-nums ${
-                              soldOut
-                                ? 'text-[#DC2626] font-medium'
-                                : available <= 25
-                                  ? 'text-[#FF5A00] font-medium'
-                                  : 'text-[#64748B] dark:text-[#94A3B8]'
-                            }`}
-                          >
-                            {soldOut
-                              ? 'Lote esgotado'
-                              : `${available} bilhetes restantes`}
-                          </span>
-
-                          <div className="inline-flex items-center border border-[#CFE7F7] dark:border-[#2A2E38] rounded-full bg-white dark:bg-[#0A0A0C]">
-                            <button
-                              type="button"
-                              disabled={qty === 0}
-                              onClick={() => updateTierQty(tier.id, -1, available)}
-                              aria-label={`Diminuir quantidade de ${tier.name}`}
-                              className="w-9 h-9 flex items-center justify-center text-[#0A0A0C] dark:text-white disabled:text-[#94A3B8] hover:bg-[#EFF8FE] dark:hover:bg-[#1E222D] rounded-l-full transition-colors"
-                            >
-                              <Minus className="w-4 h-4" />
-                            </button>
-                            <span className="w-8 text-center font-mono text-sm font-semibold text-[#0A0A0C] dark:text-white tabular-nums">
-                              {qty}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={soldOut || qty >= Math.min(10, available)}
-                              onClick={() => updateTierQty(tier.id, 1, available)}
-                              aria-label={`Aumentar quantidade de ${tier.name}`}
-                              className="w-9 h-9 flex items-center justify-center text-[#0A0A0C] dark:text-white disabled:text-[#94A3B8] hover:bg-[#EFF8FE] dark:hover:bg-[#1E222D] rounded-r-full transition-colors"
-                            >
-                              <Plus className="w-4 h-4" />
-                            </button>
+                        {/* Scarcity Urgency Banner per Tier */}
+                        {scarcity && (
+                          <div className="rounded-xl bg-[#FFF5EE] dark:bg-[#291409] border border-[#FDBA74] dark:border-[#9A3412] px-3 py-2 space-y-1.5">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[#C2410C] dark:text-[#FDBA74]">
+                              <Flame className="w-3.5 h-3.5 text-[#FF5A00] shrink-0" />
+                              <span>{formatScarcityMessage(available, salesConfig)}</span>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-[#FED7AA] dark:bg-[#431407] overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-[#FF5A00] transition-all duration-300"
+                                style={{ width: `${soldPct}%` }}
+                              />
+                            </div>
                           </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="text-xs tabular-nums">
+                            {isSoldOut ? (
+                              <span className="text-[#DC2626] dark:text-[#F87171] font-semibold">
+                                Lote esgotado ({stock.quantidade_vendida}/{stock.quantidade_total})
+                              </span>
+                            ) : isPaused ? (
+                              <span className="text-[#B45309] dark:text-[#FBBF24] font-medium">
+                                Vendas temporariamente pausadas pelo organizador
+                              </span>
+                            ) : (
+                              <span
+                                className={
+                                  scarcity
+                                    ? 'text-[#FF5A00] font-semibold'
+                                    : 'text-[#64748B] dark:text-[#94A3B8]'
+                                }
+                              >
+                                {salesConfig.mostrar_quantidade_exata
+                                  ? `${available} ${available === 1 ? 'bilhete restante' : 'bilhetes restantes'}`
+                                  : scarcity
+                                    ? 'Últimos bilhetes'
+                                    : 'Disponível'}
+                                {stock.quantidade_reservada > 0 && (
+                                  <span className="text-[#64748B] dark:text-[#94A3B8] font-normal">
+                                    {' '}
+                                    · {stock.quantidade_reservada} em pagamento
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+
+                          {isBlocked ? (
+                            <span className="inline-flex items-center justify-center px-3 h-9 rounded-full border border-[#E2E8F0] dark:border-[#2A2E38] bg-[#F8FAFC] dark:bg-[#0E1016] text-xs font-bold text-[#94A3B8] uppercase tracking-wide">
+                              {isPaused ? 'Pausado' : 'Esgotado'}
+                            </span>
+                          ) : (
+                            <div className="inline-flex items-center border border-[#CFE7F7] dark:border-[#2A2E38] rounded-full bg-white dark:bg-[#0A0A0C]">
+                              <button
+                                type="button"
+                                disabled={qty === 0}
+                                onClick={() => updateTierQty(tier.id, -1, available)}
+                                aria-label={`Diminuir quantidade de ${tier.name}`}
+                                className="w-9 h-9 flex items-center justify-center text-[#0A0A0C] dark:text-white disabled:text-[#94A3B8] hover:bg-[#EFF8FE] dark:hover:bg-[#1E222D] rounded-l-full transition-colors"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                              <span className="w-8 text-center font-mono text-sm font-semibold text-[#0A0A0C] dark:text-white tabular-nums">
+                                {qty}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={qty >= Math.min(10, available)}
+                                onClick={() => updateTierQty(tier.id, 1, available)}
+                                aria-label={`Aumentar quantidade de ${tier.name}`}
+                                className="w-9 h-9 flex items-center justify-center text-[#0A0A0C] dark:text-white disabled:text-[#94A3B8] hover:bg-[#EFF8FE] dark:hover:bg-[#1E222D] rounded-r-full transition-colors"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
 
-                <div className="border-t border-[#E2EAF0] dark:border-[#242834] pt-5 space-y-4">
-                  <div className="space-y-1.5 text-sm">
-                    <div className="flex justify-between text-[#525866] dark:text-[#94A3B8]">
-                      <span>
-                        Subtotal ({officialCount}{' '}
-                        {officialCount === 1 ? 'bilhete' : 'bilhetes'})
-                      </span>
-                      <span className="font-mono tabular-nums">
-                        {formatKz(officialSubtotalKz)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-[#525866] dark:text-[#94A3B8]">
-                      <span>Taxa SafeTicket e emissão (5%)</span>
-                      <span className="font-mono tabular-nums">
-                        {formatKz(officialFeeKz)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t border-[#E2EAF0] dark:border-[#242834] text-base font-bold text-[#0A0A0C] dark:text-white">
-                      <span>Total</span>
-                      <span className="font-mono tabular-nums">
-                        {formatKz(officialTotalKz)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5">
+                {/* SOLD-OUT MODE: Disable Checkout + Show Configured Alternative CTA */}
+                {officialSummary.allUnavailable ? (
+                  <div className="border-t border-[#E2EAF0] dark:border-[#242834] pt-5 space-y-4">
                     <button
                       type="button"
-                      disabled={officialCount === 0}
-                      onClick={() => onAddToCart(selectedOfficialItems, true)}
-                      className="w-full py-3.5 px-4 min-h-[48px] rounded-xl bg-[#FF5A00] text-white text-sm font-semibold hover:bg-[#E04E00] disabled:opacity-45 transition-colors whitespace-nowrap"
+                      disabled
+                      className="w-full py-3.5 px-4 min-h-[48px] rounded-xl bg-[#E2E8F0] dark:bg-[#1F2430] text-[#64748B] dark:text-[#94A3B8] text-sm font-bold uppercase tracking-wide cursor-not-allowed whitespace-nowrap"
                     >
-                      Comprar Ingresso · Multicaixa Express
+                      {officialSummary.allSoldOut
+                        ? 'ESGOTADO — Bilheteira Encerrada'
+                        : 'Vendas Temporariamente Indisponíveis'}
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={officialCount === 0}
-                      onClick={() => onAddToCart(selectedOfficialItems, false)}
-                      className="w-full py-2.5 px-4 min-h-[42px] rounded-xl border border-[#0A0A0C] dark:border-[#89CFF0] bg-white dark:bg-transparent text-[#0A0A0C] dark:text-[#89CFF0] text-sm font-semibold hover:bg-[#EFF8FE] dark:hover:bg-[#1E222D] disabled:opacity-50 transition-colors whitespace-nowrap"
-                    >
-                      Adicionar ao carrinho
-                    </button>
+                    {/* Alternative CTA 1: Waitlist Form */}
+                    {salesConfig.acao_quando_esgotado === 'WAITLIST' && (
+                      <form
+                        onSubmit={handleJoinWaitlist}
+                        className="rounded-xl border border-[#CFE7F7] dark:border-[#2A3242] bg-[#EFF8FE] dark:bg-[#10141D] p-4 space-y-3"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <BellRing className="w-4 h-4 text-[#FF5A00] shrink-0 mt-0.5" />
+                          <div className="space-y-0.5">
+                            <p className="font-display text-sm font-bold text-[#0A0A0C] dark:text-white">
+                              Entrar na Lista de Espera
+                            </p>
+                            <p className="text-xs text-[#475569] dark:text-[#94A3B8]">
+                              Deixe o seu contacto para ser avisado em primeiro lugar caso sejam libertados novos lotes ou bilhetes.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <input
+                            type="text"
+                            required
+                            value={waitlistName}
+                            onChange={(e) => setWaitlistName(e.target.value)}
+                            placeholder="Seu nome completo"
+                            aria-label="Nome para lista de espera"
+                            className="w-full px-3 h-10 rounded-xl border border-[#CFE7F7] dark:border-[#2A2E38] bg-white dark:bg-[#0A0A0C] text-xs text-[#0A0A0C] dark:text-white placeholder:text-[#94A3B8] focus:outline-none focus:border-[#FF5A00]"
+                          />
+                          <input
+                            type="text"
+                            required
+                            value={waitlistContact}
+                            onChange={(e) => setWaitlistContact(e.target.value)}
+                            placeholder="Telemóvel (+244) ou E-mail"
+                            aria-label="Contacto para lista de espera"
+                            className="w-full px-3 h-10 rounded-xl border border-[#CFE7F7] dark:border-[#2A2E38] bg-white dark:bg-[#0A0A0C] text-xs text-[#0A0A0C] dark:text-white placeholder:text-[#94A3B8] focus:outline-none focus:border-[#FF5A00]"
+                          />
+                        </div>
+
+                        {waitlistFeedback && (
+                          <div
+                            role="status"
+                            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
+                              waitlistFeedback.type === 'success'
+                                ? 'bg-[#DCFCE7] dark:bg-[#0D2818] text-[#15803D] dark:text-[#4ADE80]'
+                                : 'bg-[#FEE2E2] dark:bg-[#2A1215] text-[#B91C1C] dark:text-[#FCA5A5]'
+                            }`}
+                          >
+                            {waitlistFeedback.type === 'success' && (
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>{waitlistFeedback.text}</span>
+                          </div>
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={waitlistSubmitting}
+                          className="w-full h-10 px-4 rounded-xl bg-[#0A0A0C] dark:bg-[#FF5A00] hover:opacity-90 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-opacity whitespace-nowrap"
+                        >
+                          {waitlistSubmitting ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>A registar na lista...</span>
+                            </>
+                          ) : (
+                            <span>Avisar-me quando houver bilhetes</span>
+                          )}
+                        </button>
+                      </form>
+                    )}
+
+                    {/* Alternative CTA 2: Direct WhatsApp Contact */}
+                    {salesConfig.acao_quando_esgotado === 'WHATSAPP_CONTACT' && (
+                      <div className="rounded-xl border border-[#BBF7D0] dark:border-[#166534] bg-[#F0FDF4] dark:bg-[#0D2818] p-4 space-y-3">
+                        <div className="space-y-0.5">
+                          <p className="font-display text-sm font-bold text-[#0A0A0C] dark:text-white">
+                            Procura lugares extra ou mesas VIP?
+                          </p>
+                          <p className="text-xs text-[#334155] dark:text-[#CBD5E1]">
+                            Fale directamente com a equipa de produção deste evento para confirmar disponibilidade de última hora.
+                          </p>
+                        </div>
+                        {safeWhatsappUrl ? (
+                          <a
+                            href={safeWhatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full h-11 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                          >
+                            <MessageCircle className="w-4 h-4 shrink-0" />
+                            <span>
+                              {salesConfig.contactLabel || 'Falar com a produção no WhatsApp'}
+                            </span>
+                          </a>
+                        ) : (
+                          <p className="text-xs font-mono text-[#15803D] dark:text-[#4ADE80]">
+                            Contacto da organização: {salesConfig.whatsappContact || 'Indisponível'}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Alternative CTA 3: Sold Out Only */}
+                    {salesConfig.acao_quando_esgotado === 'SOLD_OUT_ONLY' && (
+                      <p className="text-xs text-center text-[#64748B] dark:text-[#94A3B8]">
+                        Todos os bilhetes oficiais foram vendidos. Verifique a aba “De Fã para Fã” para eventuais revendas verificadas SafeTicket.
+                      </p>
+                    )}
                   </div>
-                </div>
+                ) : (
+                  /* ACTIVE CHECKOUT SUMMARY */
+                  <div className="border-t border-[#E2EAF0] dark:border-[#242834] pt-5 space-y-4">
+                    <div className="space-y-1.5 text-sm">
+                      <div className="flex justify-between text-[#525866] dark:text-[#94A3B8]">
+                        <span>
+                          Subtotal ({officialCount}{' '}
+                          {officialCount === 1 ? 'bilhete' : 'bilhetes'})
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          {formatKz(officialSubtotalKz)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[#525866] dark:text-[#94A3B8]">
+                        <span>Taxa SafeTicket e emissão (5%)</span>
+                        <span className="font-mono tabular-nums">
+                          {formatKz(officialFeeKz)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between pt-2 border-t border-[#E2EAF0] dark:border-[#242834] text-base font-bold text-[#0A0A0C] dark:text-white">
+                        <span>Total</span>
+                        <span className="font-mono tabular-nums">
+                          {formatKz(officialTotalKz)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <button
+                        type="button"
+                        disabled={officialCount === 0}
+                        onClick={() => onAddToCart(selectedOfficialItems, true)}
+                        className={`w-full py-3.5 px-4 min-h-[48px] rounded-xl text-white text-sm font-bold disabled:opacity-45 transition-all whitespace-nowrap inline-flex items-center justify-center gap-2 ${
+                          selectedHasScarcity || officialSummary.hasScarcity
+                            ? 'bg-[#FF5A00] hover:bg-[#E04E00] ring-2 ring-[#FF5A00]/35 shadow-[0_8px_22px_rgba(255,90,0,0.35)]'
+                            : 'bg-[#FF5A00] hover:bg-[#E04E00]'
+                        }`}
+                      >
+                        {(selectedHasScarcity || officialSummary.hasScarcity) && (
+                          <Flame className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          {selectedHasScarcity
+                            ? 'Garantir últimos bilhetes · Multicaixa Express'
+                            : 'Comprar Ingresso · Multicaixa Express'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={officialCount === 0}
+                        onClick={() => onAddToCart(selectedOfficialItems, false)}
+                        className="w-full py-2.5 px-4 min-h-[42px] rounded-xl border border-[#0A0A0C] dark:border-[#89CFF0] bg-white dark:bg-transparent text-[#0A0A0C] dark:text-[#89CFF0] text-sm font-semibold hover:bg-[#EFF8FE] dark:hover:bg-[#1E222D] disabled:opacity-50 transition-colors whitespace-nowrap"
+                      >
+                        Adicionar ao carrinho
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </aside>

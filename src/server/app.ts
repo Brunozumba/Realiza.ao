@@ -8,6 +8,7 @@ import {
   type PartnerCategory,
   type PlatformPartner,
   type PlatformTestimonial,
+  type PromoCampaign,
   type StaffPermission,
   type StoredTransaction,
   type StoredUser,
@@ -155,12 +156,24 @@ function serializeUser(u: StoredUser) {
     phone: u.phone,
     role: u.role,
     status: u.status,
+    statusReason: u.statusReason,
     permissions: getEffectivePermissions(u.role, u.permissions),
     department: u.department,
     createdBy: u.createdBy,
     createdAt: u.createdAt,
     lastLoginAt: u.lastLoginAt,
   };
+}
+
+function getBlockedStatusMessage(status: string, reason?: string): string {
+  const suffix = reason ? ` Motivo: ${reason}` : '';
+  if (status === 'BANNED') {
+    return `Esta conta foi banida permanentemente da plataforma realiza.ao.${suffix}`;
+  }
+  if (status === 'BLOCKED') {
+    return `Esta conta encontra-se bloqueada por segurança.${suffix}`;
+  }
+  return `Esta conta encontra-se temporariamente suspensa pela administração.${suffix}`;
 }
 
 function sanitizeSafeHttpUrl(raw: unknown, maxLen = 300): string | undefined {
@@ -241,11 +254,13 @@ function mintTicketsForTransaction(tx: StoredTransaction): StoredSignedTicket[] 
 
   for (const item of tx.items) {
     for (let i = 0; i < item.quantity; i += 1) {
+      const qrToken = crypto.randomUUID();
       const randomPart = crypto.randomBytes(4).toString('hex').toUpperCase();
       const code = `RLZ-${orderSuffix}-${randomPart}`;
-      const signature = signTicketCode(code);
+      const signature = signTicketCode(`${qrToken}:${code}`);
       tickets.push({
         id: crypto.randomUUID(),
+        qrToken,
         code,
         signature,
         orderId: tx.orderId,
@@ -262,6 +277,7 @@ function mintTicketsForTransaction(tx: StoredTransaction): StoredSignedTicket[] 
         holderEmail: tx.buyerEmail,
         holderPhone: `+244 ${tx.phone.slice(0, 3)} ${tx.phone.slice(3, 6)} ${tx.phone.slice(6)}`,
         issuedAt,
+        status: 'VALIDO',
         checkedIn: false,
         source: item.source,
         sellerName: item.sellerName,
@@ -381,11 +397,11 @@ export function createApiApp(): express.Express {
     if (!stored) {
       return { ok: false, status: 401, error: 'Conta não encontrada.' };
     }
-    if (stored.status === 'SUSPENDED') {
+    if (stored.status !== 'ACTIVE') {
       return {
         ok: false,
         status: 403,
-        error: 'Esta conta foi suspensa pela administração.',
+        error: getBlockedStatusMessage(stored.status, stored.statusReason),
       };
     }
 
@@ -573,6 +589,11 @@ export function createApiApp(): express.Express {
         role: newUser.role,
       });
 
+      await store.recordAudit(newUser.email, 'Novo registo de cliente', newUser.id, {
+        severity: 'info',
+        category: 'auth',
+      });
+
       return res.status(201).json({
         token,
         user: serializeUser(newUser),
@@ -606,9 +627,22 @@ export function createApiApp(): express.Express {
           .status(401)
           .json({ error: 'Credenciais inválidas. Verifique o e-mail e a palavra-passe.' });
       }
-      if (user.status === 'SUSPENDED') {
+      if (user.status !== 'ACTIVE') {
+        await store.recordAudit(
+          user.email,
+          `Tentativa de login recusada (conta ${user.status})`,
+          user.id,
+          { severity: 'security', category: 'security' }
+        );
         return res.status(403).json({
-          error: 'A sua conta encontra-se suspensa. Contacte o suporte realiza.ao.',
+          error: getBlockedStatusMessage(user.status, user.statusReason),
+        });
+      }
+
+      // Strict separation: Admin/Staff accounts must sign in through the private admin console
+      if (hasAdminPanelAccess(user.role)) {
+        return res.status(403).json({
+          error: 'Contas operacionais devem autenticar-se pelo acesso administrativo reservado.',
         });
       }
 
@@ -622,6 +656,11 @@ export function createApiApp(): express.Express {
         sub: updated.id,
         email: updated.email,
         role: updated.role,
+      });
+
+      await store.recordAudit(updated.email, 'Iniciou sessão (Cliente)', updated.id, {
+        severity: 'info',
+        category: 'auth',
       });
 
       return res.json({
@@ -932,14 +971,15 @@ export function createApiApp(): express.Express {
             .status(401)
             .json({ error: 'Credenciais administrativas inválidas.' });
         }
-        if (dbUser.status === 'SUSPENDED') {
+        if (dbUser.status !== 'ACTIVE') {
           await store.recordAudit(
             dbUser.email,
-            'Tentativa de login com conta suspensa',
-            `Perfil ${dbUser.role}`
+            `Tentativa de login operacional com conta ${dbUser.status}`,
+            `Perfil ${dbUser.role}`,
+            { severity: 'security', category: 'security' }
           );
           return res.status(403).json({
-            error: 'Esta conta operacional foi suspensa pela administração Master.',
+            error: getBlockedStatusMessage(dbUser.status, dbUser.statusReason),
           });
         }
 
@@ -994,17 +1034,40 @@ export function createApiApp(): express.Express {
         hasPermission(actor.role, actor.permissions, 'manage_settings');
       const canAudit = hasPermission(actor.role, actor.permissions, 'view_audit');
       const canPartners = hasPermission(actor.role, actor.permissions, 'manage_partners');
+      const canCampaigns = hasPermission(actor.role, actor.permissions, 'manage_campaigns');
+      const canNotifications = hasPermission(
+        actor.role,
+        actor.permissions,
+        'manage_notifications'
+      );
+      const canCms = hasPermission(actor.role, actor.permissions, 'manage_cms');
+      const canAnalytics = hasPermission(actor.role, actor.permissions, 'view_analytics');
 
-      const [allUsers, allTxs, allCoupons, settings, logs, partners, testimonials] =
-        await Promise.all([
-          canUsers ? store.listUsers() : Promise.resolve([]),
-          canTxs ? store.listTransactions() : Promise.resolve([]),
-          canCoupons ? store.listCoupons() : Promise.resolve([]),
-          store.getPlatformSettings(),
-          canAudit ? store.listAuditLogs() : Promise.resolve([]),
-          canPartners ? store.listPartners(false) : store.listPartners(true),
-          canPartners ? store.listTestimonials(false) : store.listTestimonials(true),
-        ]);
+      const [
+        allUsers,
+        allTxs,
+        allCoupons,
+        settings,
+        logs,
+        partners,
+        testimonials,
+        campaigns,
+        notifications,
+        siteContent,
+        analytics,
+      ] = await Promise.all([
+        canUsers ? store.listUsers() : Promise.resolve([]),
+        canTxs ? store.listTransactions() : Promise.resolve([]),
+        canCoupons ? store.listCoupons() : Promise.resolve([]),
+        store.getPlatformSettings(),
+        canAudit ? store.listAuditLogs() : Promise.resolve([]),
+        canPartners ? store.listPartners(false) : store.listPartners(true),
+        canPartners ? store.listTestimonials(false) : store.listTestimonials(true),
+        canCampaigns ? store.listCampaigns(false) : Promise.resolve([]),
+        canNotifications ? store.listNotifications() : Promise.resolve([]),
+        canCms ? store.getSiteContent() : Promise.resolve(undefined),
+        canAnalytics ? store.getAnalyticsSummary() : Promise.resolve(undefined),
+      ]);
 
       // Scope visible user accounts strictly by actor role level
       const scopedUsers = allUsers.filter((u) => {
@@ -1054,6 +1117,10 @@ export function createApiApp(): express.Express {
         auditLogs: logs,
         partners,
         testimonials,
+        campaigns,
+        notifications,
+        siteContent,
+        analytics,
       });
     } catch (error) {
       console.error('Admin overview error:', error);
@@ -1258,12 +1325,51 @@ export function createApiApp(): express.Express {
       const body = req.body as Record<string, unknown>;
       const patch: Partial<StoredUser> = {};
 
-      if (body?.status === 'ACTIVE' || body?.status === 'SUSPENDED') {
+      if (typeof body?.name === 'string') {
+        const cleanName = sanitizeShortString(body.name, 100);
+        if (cleanName.length >= 3) {
+          patch.name = cleanName;
+        }
+      }
+
+      if (typeof body?.phone === 'string' && body.phone.trim().length > 0) {
+        const digits = normalizeAngolaPhone(body.phone);
+        if (!ANGOLA_PHONE_REGEX.test(digits)) {
+          return res.status(400).json({
+            error: 'Número de telemóvel inválido. Utilize 9 dígitos angolanos.',
+          });
+        }
+        patch.phone = `+244 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
+      }
+
+      if (
+        body?.status === 'ACTIVE' ||
+        body?.status === 'SUSPENDED' ||
+        body?.status === 'BLOCKED' ||
+        body?.status === 'BANNED'
+      ) {
         patch.status = body.status;
+        const cleanReason =
+          body.status === 'ACTIVE'
+            ? ''
+            : sanitizeShortString(body?.statusReason, 220);
+        patch.statusReason = cleanReason || undefined;
+        const statusVerb =
+          body.status === 'ACTIVE'
+            ? 'Reactivou conta'
+            : body.status === 'SUSPENDED'
+              ? 'Suspendeu conta'
+              : body.status === 'BLOCKED'
+                ? 'Bloqueou conta'
+                : 'Baniu permanentemente conta';
         await store.recordAudit(
           actor.email,
-          body.status === 'SUSPENDED' ? 'Suspendeu conta' : 'Reactivou conta',
-          target.email
+          `${statusVerb}${cleanReason ? ` (${cleanReason})` : ''}`,
+          target.email,
+          {
+            severity: body.status === 'ACTIVE' ? 'info' : 'security',
+            category: 'users',
+          }
         );
       }
 
@@ -1849,6 +1955,20 @@ export function createApiApp(): express.Express {
       const discountKz = couponRate > 0 ? Math.round(subtotalKz * couponRate) : 0;
       const amountKz = Math.max(500, subtotalKz + serviceFeeKz - discountKz);
 
+      // Reap expired pending reservations before attempting atomic lock
+      await store.reapExpiredPendingTransactions();
+
+      // MODULE 1: Atomic concurrency-safe stock reservation (blocks overselling & sold-out checkout)
+      const reservation = await store.reserveInventoryAtomic(items);
+      if (!reservation.ok) {
+        return res.status(409).json({
+          error: reservation.error,
+          code: reservation.code,
+          tierName: reservation.tierName,
+          available: reservation.available,
+        });
+      }
+
       const txId = crypto.randomUUID();
       const orderId = `RLZ-${Date.now().toString().slice(-6)}-${crypto
         .randomInt(100, 999)
@@ -1882,34 +2002,46 @@ export function createApiApp(): express.Express {
       // If live EMIS GPO token is configured in server environment, request real WebFrame token
       if (MCX_FRAME_TOKEN) {
         const callbackBase = (process.env.APP_URL || '').replace(/\/$/, '');
-        const emisResponse = await fetch(EMIS_GPO_TOKEN_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            reference: orderId,
-            amount: amountKz,
-            token: MCX_FRAME_TOKEN,
-            mobile: method === 'mcx_express' ? 'PAYMENT' : 'DISABLED',
-            card: 'DISABLED',
-            qrCode: 'PAYMENT',
-            callbackUrl: callbackBase ? `${callbackBase}/api/payments/mcx/webhook` : undefined,
-          }),
-        });
-
-        if (!emisResponse.ok) {
-          return res.status(502).json({
-            error:
-              'Não foi possível iniciar a sessão no gateway EMIS Multicaixa Express. Verifique as credenciais configuradas.',
+        try {
+          const emisResponse = await fetch(EMIS_GPO_TOKEN_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              reference: orderId,
+              amount: amountKz,
+              token: MCX_FRAME_TOKEN,
+              mobile: method === 'mcx_express' ? 'PAYMENT' : 'DISABLED',
+              card: 'DISABLED',
+              qrCode: 'PAYMENT',
+              callbackUrl: callbackBase ? `${callbackBase}/api/payments/mcx/webhook` : undefined,
+            }),
           });
-        }
 
-        const emisData = (await emisResponse.json()) as { id?: string };
-        if (emisData.id) {
-          tx.frameUrl = `${EMIS_GPO_FRAME_BASE}?token=${encodeURIComponent(emisData.id)}`;
+          if (!emisResponse.ok) {
+            await store.releaseReservedInventory(items);
+            return res.status(502).json({
+              error:
+                'Não foi possível iniciar a sessão no gateway EMIS Multicaixa Express. Verifique as credenciais configuradas.',
+            });
+          }
+
+          const emisData = (await emisResponse.json()) as { id?: string };
+          if (emisData.id) {
+            tx.frameUrl = `${EMIS_GPO_FRAME_BASE}?token=${encodeURIComponent(emisData.id)}`;
+          }
+        } catch (emisErr) {
+          await store.releaseReservedInventory(items);
+          throw emisErr;
         }
       }
 
-      await store.createTransaction(tx);
+      try {
+        await store.createTransaction(tx);
+      } catch (persistErr) {
+        await store.releaseReservedInventory(items);
+        throw persistErr;
+      }
+
       return res.status(201).json(serializeTx(tx));
     } catch (err) {
       console.error('MCX initiate error:', err);
@@ -1929,12 +2061,14 @@ export function createApiApp(): express.Express {
       }
 
       if (tx.status === 'PENDING' && Date.now() > new Date(tx.expiresAt).getTime()) {
-        const declineReason = 'Tempo limite de autorização no Multicaixa Express expirado.';
+        const declineReason =
+          'Tempo limite de autorização no Multicaixa Express expirado. Reserva libertada.';
         tx =
           (await store.updateTransaction(txId, {
             status: 'EXPIRED',
             declineReason,
           })) || { ...tx, status: 'EXPIRED', declineReason };
+        await store.releaseReservedInventory(tx.items);
       }
 
       return res.json(serializeTx(tx));
@@ -1977,6 +2111,7 @@ export function createApiApp(): express.Express {
             status: 'EXPIRED',
             declineReason,
           })) || { ...tx, status: 'EXPIRED', declineReason };
+        await store.releaseReservedInventory(tx.items);
         return res.json(serializeTx(expired));
       }
 
@@ -1989,6 +2124,8 @@ export function createApiApp(): express.Express {
             paidAt,
             tickets,
           })) || { ...tx, status: 'AUTHORIZED', paidAt, tickets };
+        await store.commitReservedInventory(tx.items);
+        await store.registerIssuedTickets(tickets);
         return res.json(serializeTx(approved));
       }
 
@@ -1999,6 +2136,7 @@ export function createApiApp(): express.Express {
           status: 'DECLINED',
           declineReason,
         })) || { ...tx, status: 'DECLINED', declineReason };
+      await store.releaseReservedInventory(tx.items);
 
       return res.json(serializeTx(declined));
     } catch (error) {
@@ -2036,7 +2174,7 @@ export function createApiApp(): express.Express {
       const status = String(body?.status || '').toUpperCase();
 
       const tx = await store.findTransactionByReference(reference);
-      if (tx) {
+      if (tx && tx.status === 'PENDING') {
         if (status === 'ACCEPTED' || status === 'PAID' || status === 'AUTHORIZED') {
           const paidAt = new Date().toISOString();
           const tickets = tx.tickets || mintTicketsForTransaction(tx);
@@ -2045,11 +2183,14 @@ export function createApiApp(): express.Express {
             paidAt,
             tickets,
           });
+          await store.commitReservedInventory(tx.items);
+          await store.registerIssuedTickets(tickets);
         } else if (status === 'REJECTED' || status === 'DECLINED') {
           await store.updateTransaction(tx.txId, {
             status: 'DECLINED',
             declineReason: 'Transação recusada pela rede EMIS.',
           });
+          await store.releaseReservedInventory(tx.items);
         }
       }
 
@@ -2060,22 +2201,794 @@ export function createApiApp(): express.Express {
     }
   });
 
-  // Verify cryptographic signature of a ticket QR payload
+  // =========================================================================
+  // MODULE 1, 2, 3 & 4: LIVE STOCK, ANTI-CLONING CHECK-IN, STATS & WAITLIST
+  // =========================================================================
+
+  // Public live inventory read (reaps expired reservations first so counts are accurate)
+  app.get('/api/inventory', async (req, res) => {
+    try {
+      await store.reapExpiredPendingTransactions();
+      const eventId = sanitizeShortString(req.query.eventId, 64) || undefined;
+      const tiers = await store.listInventory(eventId);
+      return res.json({ tiers, syncedAt: new Date().toISOString() });
+    } catch (error) {
+      console.error('GET /api/inventory error:', error);
+      return res.status(500).json({ error: 'Erro interno ao consultar stock em tempo real.' });
+    }
+  });
+
+  // Sync event & tier stock capacities/status when a user/organizer/admin creates or edits an event
+  app.post('/api/inventory/sync', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const body = req.body as Record<string, unknown>;
+      const eventId = sanitizeShortString(body?.eventId, 64);
+      const rawTiers = Array.isArray(body?.tiers) ? body.tiers : [];
+
+      if (!eventId || rawTiers.length === 0 || rawTiers.length > 30) {
+        return res.status(400).json({ error: 'Evento ou lista de lotes inválida.' });
+      }
+
+      // Enforce ownership for custom user events (admins & event staff can always manage)
+      const existingOwner = await store.getEventOwnerUserId(eventId);
+      const isPlatformManager =
+        actor.role === 'super_admin' ||
+        actor.role === 'admin' ||
+        (actor.role === 'staff' &&
+          hasPermission(actor.role, actor.permissions, 'manage_events'));
+
+      if (existingOwner && existingOwner !== actor.id && !isPlatformManager) {
+        return res.status(403).json({
+          error: 'Apenas o gestor deste evento ou a administração pode alterar o stock.',
+        });
+      }
+
+      const parsedTiers: Array<{
+        tierId: string;
+        tierName: string;
+        quantidade_total: number;
+        quantidade_vendida?: number;
+        status?: 'ATIVO' | 'ESGOTADO' | 'PAUSADO';
+      }> = [];
+
+      for (const raw of rawTiers) {
+        if (!raw || typeof raw !== 'object') continue;
+        const entry = raw as Record<string, unknown>;
+        const tierId = sanitizeShortString(entry.tierId || entry.id, 64);
+        const tierName = sanitizeShortString(entry.tierName || entry.name, 90);
+        const total = Number(entry.quantidade_total ?? entry.capacity);
+        const sold = Number(entry.quantidade_vendida ?? entry.sold ?? 0);
+        const statusRaw = String(entry.status || 'ATIVO');
+        const status =
+          statusRaw === 'PAUSADO' || statusRaw === 'ESGOTADO' ? statusRaw : 'ATIVO';
+
+        if (!tierId || !tierName || !Number.isFinite(total) || total < 1 || total > 500_000) {
+          return res.status(400).json({ error: 'Dados de lote ou lotação inválidos.' });
+        }
+
+        parsedTiers.push({
+          tierId,
+          tierName,
+          quantidade_total: Math.round(total),
+          quantidade_vendida: Number.isFinite(sold) ? Math.max(0, Math.round(sold)) : 0,
+          status,
+        });
+      }
+
+      const synced = await store.syncEventInventory(eventId, parsedTiers, actor.id);
+      return res.json({ tiers: synced });
+    } catch (error) {
+      console.error('POST /api/inventory/sync error:', error);
+      return res.status(500).json({ error: 'Erro interno ao sincronizar stock do evento.' });
+    }
+  });
+
+  // Authorized Door Check-in Scanner endpoint (Anti-Cloning atomic VALIDO -> USADO)
+  app.post('/api/tickets/checkin', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const body = req.body as Record<string, unknown>;
+      const rawCode = sanitizeShortString(body?.code ?? body?.qrToken, 160);
+      const expectedEventId = sanitizeShortString(body?.eventId, 64) || undefined;
+
+      if (!rawCode) {
+        return res.status(400).json({ error: 'Informe ou leia o código QR do bilhete.' });
+      }
+
+      // Access guard: only Event Managers/Organizers, Event Owners (strictly for their own event), Staff (manage_events), or Admins
+      const isPlatformValidator =
+        actor.role === 'super_admin' ||
+        actor.role === 'admin' ||
+        actor.role === 'organizer' ||
+        (actor.role === 'staff' &&
+          hasPermission(actor.role, actor.permissions, 'manage_events'));
+
+      let isEventOwner = false;
+      if (!isPlatformValidator) {
+        if (!expectedEventId) {
+          return res.status(403).json({
+            error:
+              'Seleccione o seu evento na portaria para validar bilhetes. Apenas o Gestor do Evento ou equipa autorizada pode realizar check-in.',
+          });
+        }
+        const eventInv = await store.listInventory(expectedEventId);
+        isEventOwner = eventInv.some((t) => t.ownerUserId === actor.id);
+      }
+
+      if (!isPlatformValidator && !isEventOwner) {
+        await store.recordAudit(
+          actor.email,
+          'Bloqueio de segurança: tentativa de check-in sem autorização de gestor',
+          expectedEventId || 'Portaria'
+        );
+        return res.status(403).json({
+          error:
+            'Acesso restrito: apenas o Gestor do Evento ou equipa autorizada pode validar bilhetes na portaria.',
+        });
+      }
+
+      // Support scanning raw UUID token, plain code, or legacy JSON payload
+      let extractedToken = rawCode;
+      if (extractedToken.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(extractedToken) as {
+            qrToken?: string;
+            code?: string;
+          };
+          extractedToken = (parsed.qrToken || parsed.code || extractedToken).trim();
+        } catch {
+          // treat as plain code/token
+        }
+      }
+
+      const outcome = await store.performAtomicCheckIn({
+        rawInput: extractedToken,
+        actorEmail: actor.email,
+        expectedEventId,
+      });
+
+      const signatureVerified = outcome.ticket
+        ? verifyTicketSignature(
+            `${outcome.ticket.qrToken}:${outcome.ticket.code}`,
+            outcome.ticket.signature
+          ) || verifyTicketSignature(outcome.ticket.code, outcome.ticket.signature)
+        : false;
+
+      return res.json({
+        result: outcome.result,
+        reason: outcome.reason,
+        message: outcome.message,
+        checkedInAt: outcome.checkedInAt,
+        firstUsedAt: outcome.firstUsedAt,
+        signatureVerified,
+        ticket: outcome.ticket,
+        log: outcome.log,
+      });
+    } catch (error) {
+      console.error('POST /api/tickets/checkin error:', error);
+      return res.status(500).json({ error: 'Erro interno ao validar bilhete na portaria.' });
+    }
+  });
+
+  // Sync current authenticated user's issued tickets from authoritative server ledger
+  app.get('/api/tickets/mine', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const tickets = await store.listIssuedTickets({ holderEmail: actor.email });
+      return res.json({ tickets });
+    } catch (error) {
+      console.error('GET /api/tickets/mine error:', error);
+      return res.status(500).json({ error: 'Erro interno ao carregar bilhetes.' });
+    }
+  });
+
+  // Real-time Event Check-in Stats & Recent Logs for Event Managers / Staff / Admins
+  app.get('/api/events/:eventId/checkin-stats', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const eventId = sanitizeShortString(req.params.eventId, 64);
+      if (!eventId) {
+        return res.status(400).json({ error: 'Evento inválido.' });
+      }
+
+      await store.reapExpiredPendingTransactions();
+      const stats = await store.getEventCheckInStats(eventId);
+      const isPlatformManager =
+        actor.role === 'super_admin' ||
+        actor.role === 'admin' ||
+        actor.role === 'organizer' ||
+        (actor.role === 'staff' &&
+          hasPermission(actor.role, actor.permissions, 'manage_events'));
+      const isOwner = stats.tiers.some((t) => t.ownerUserId === actor.id);
+
+      if (!isPlatformManager && !isOwner) {
+        // Still allow returning basic event stats only if user owns any custom event, otherwise 403
+        const allInv = await store.listInventory();
+        const ownsAnyEvent = allInv.some((t) => t.ownerUserId === actor.id);
+        if (!ownsAnyEvent) {
+          return res.status(403).json({
+            error: 'Acesso restrito ao Gestor do Evento ou equipa autorizada.',
+          });
+        }
+      }
+
+      return res.json(stats);
+    } catch (error) {
+      console.error('GET /api/events/:eventId/checkin-stats error:', error);
+      return res.status(500).json({ error: 'Erro interno ao carregar estatísticas de check-in.' });
+    }
+  });
+
+  // Public Waitlist submission when an event/tier is ESGOTADO
+  app.post('/api/events/:eventId/waitlist', async (req, res) => {
+    try {
+      const ip = req.ip || 'unknown';
+      if (!checkAuthRateLimit(ip)) {
+        return res.status(429).json({
+          error: 'Muitos envios recentes. Aguarde alguns minutos.',
+        });
+      }
+
+      const eventId = sanitizeShortString(req.params.eventId, 64);
+      const body = req.body as Record<string, unknown>;
+      const name = sanitizeShortString(body?.name, 90);
+      const contact = sanitizeShortString(body?.contact, 120);
+      const eventTitle = sanitizeShortString(body?.eventTitle, 140) || eventId;
+      const tierId = sanitizeShortString(body?.tierId, 64) || undefined;
+      const tierName = sanitizeShortString(body?.tierName, 90) || undefined;
+
+      if (!eventId || name.length < 2) {
+        return res.status(400).json({ error: 'Informe o seu nome completo.' });
+      }
+      const digits = normalizeAngolaPhone(contact);
+      const isEmail = EMAIL_REGEX.test(contact.toLowerCase());
+      const isPhone = ANGOLA_PHONE_REGEX.test(digits);
+      if (!isEmail && !isPhone) {
+        return res.status(400).json({
+          error: 'Informe um e-mail válido ou telemóvel angolano de 9 dígitos (ex.: 923 456 789).',
+        });
+      }
+
+      const entry = await store.addWaitlistEntry({
+        id: `wtl-${crypto.randomUUID().slice(0, 8)}`,
+        eventId,
+        eventTitle,
+        tierId,
+        tierName,
+        name,
+        contact: isPhone
+          ? `+244 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`
+          : contact.toLowerCase(),
+        createdAt: new Date().toISOString(),
+      });
+
+      return res.status(201).json({ entry });
+    } catch (error) {
+      console.error('POST /api/events/:eventId/waitlist error:', error);
+      return res.status(500).json({ error: 'Erro interno ao registar na lista de espera.' });
+    }
+  });
+
+  // Manager/Admin read of waitlist leads for an event
+  app.get('/api/events/:eventId/waitlist', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const eventId = sanitizeShortString(req.params.eventId, 64);
+      const isPlatformManager =
+        actor.role === 'super_admin' ||
+        actor.role === 'admin' ||
+        actor.role === 'organizer' ||
+        (actor.role === 'staff' &&
+          hasPermission(actor.role, actor.permissions, 'manage_events'));
+      const ownerId = await store.getEventOwnerUserId(eventId);
+      if (!isPlatformManager && ownerId !== actor.id) {
+        return res.status(403).json({ error: 'Acesso restrito ao gestor do evento.' });
+      }
+      const entries = await store.listWaitlist(eventId);
+      return res.json({ entries });
+    } catch (error) {
+      console.error('GET /api/events/:eventId/waitlist error:', error);
+      return res.status(500).json({ error: 'Erro interno ao listar lista de espera.' });
+    }
+  });
+
+  // Verify cryptographic signature of a ticket QR payload (legacy helper)
   app.post('/api/tickets/verify', (req, res) => {
     const body = req.body as Record<string, unknown>;
     const code = sanitizeShortString(body?.code, 64);
+    const qrToken = sanitizeShortString(body?.qrToken, 64);
     const signature = sanitizeShortString(body?.signature, 64);
 
-    if (!code) {
+    if (!code && !qrToken) {
       return res.status(400).json({ valid: false, reason: 'Código do bilhete em falta.' });
     }
 
-    const signatureValid = signature ? verifyTicketSignature(code, signature) : false;
+    const signatureValid = signature
+      ? (qrToken && code && verifyTicketSignature(`${qrToken}:${code}`, signature)) ||
+        (code ? verifyTicketSignature(code, signature) : false)
+      : false;
     return res.json({
-      code,
+      code: code || qrToken,
       signatureValid,
       verifiedAt: new Date().toISOString(),
     });
+  });
+
+  // =========================================================================
+  // PUBLIC & ADMIN CMS SITE CONTENT (EDIT TEXTS ACROSS ALL PAGES)
+  // =========================================================================
+
+  app.get('/api/site-content', async (_req, res) => {
+    try {
+      const content = await store.getSiteContent();
+      return res.json({ content });
+    } catch (error) {
+      console.error('GET /api/site-content error:', error);
+      return res.status(500).json({ error: 'Erro ao carregar textos do site.' });
+    }
+  });
+
+  app.patch('/api/admin/site-content', requireAccess('manage_cms'), async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const body = req.body as { content?: Record<string, unknown> };
+      const incoming = body?.content;
+      if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+        return res.status(400).json({ error: 'Envie um mapa de textos válido.' });
+      }
+      const cleanEntries: Record<string, string> = {};
+      for (const [k, v] of Object.entries(incoming)) {
+        if (typeof v === 'string') {
+          cleanEntries[k] = v.trim().slice(0, 600);
+        }
+      }
+      const content = await store.updateSiteContent(cleanEntries, actor.email);
+      await store.recordAudit(
+        actor.email,
+        `Actualizou textos CMS (${Object.keys(cleanEntries).length} campos)`,
+        Object.keys(cleanEntries).slice(0, 4).join(', '),
+        { severity: 'info', category: 'cms' }
+      );
+      return res.json({ content });
+    } catch (error) {
+      console.error('PATCH /api/admin/site-content error:', error);
+      return res.status(500).json({ error: 'Erro ao guardar textos do site.' });
+    }
+  });
+
+  app.post('/api/admin/site-content/reset', requireAccess('manage_cms'), async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const content = await store.resetSiteContent();
+      await store.recordAudit(
+        actor.email,
+        'Restaurou textos padrão do sistema (CMS)',
+        'Todas as páginas',
+        { severity: 'warning', category: 'cms' }
+      );
+      return res.json({ content });
+    } catch (error) {
+      console.error('POST /api/admin/site-content/reset error:', error);
+      return res.status(500).json({ error: 'Erro ao restaurar textos padrão.' });
+    }
+  });
+
+  // =========================================================================
+  // PUBLIC & ADMIN CAMPAIGNS (ADS, POPUPS, FLYERS, BANNERS, CTAs)
+  // =========================================================================
+
+  app.get('/api/campaigns', async (_req, res) => {
+    try {
+      const campaigns = await store.listCampaigns(true);
+      return res.json({ campaigns });
+    } catch (error) {
+      console.error('GET /api/campaigns error:', error);
+      return res.status(500).json({ error: 'Erro ao carregar campanhas.' });
+    }
+  });
+
+  app.post('/api/campaigns/:id/track', async (req, res) => {
+    try {
+      const id = sanitizeShortString(req.params.id, 64);
+      const metric = req.body?.metric === 'click' ? 'click' : 'impression';
+      if (id) {
+        await store.trackCampaignMetric(id, metric);
+      }
+      return res.json({ ok: true });
+    } catch {
+      return res.json({ ok: true });
+    }
+  });
+
+  app.post('/api/admin/campaigns', requireAccess('manage_campaigns'), async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const body = req.body as Record<string, unknown>;
+      const title = sanitizeShortString(body?.title, 160);
+      if (title.length < 3) {
+        return res.status(400).json({ error: 'Informe um título válido para o anúncio/campanha.' });
+      }
+      const validKinds = new Set([
+        'banner',
+        'flyer',
+        'popup',
+        'ticker',
+        'floating_card',
+        'cta_bar',
+        'ad_spotlight',
+      ]);
+      const validScreens = new Set([
+        'all',
+        'home',
+        'event_detail',
+        'agenda_ofertas',
+        'user_dashboard',
+      ]);
+      const validBehaviors = new Set([
+        'slide',
+        'fade',
+        'stretch',
+        'float',
+        'zoom',
+        'sticky_bar',
+      ]);
+      const validTones = new Set(['orange', 'dark', 'blue']);
+
+      const kind = validKinds.has(String(body?.kind)) ? String(body.kind) : 'banner';
+      const targetScreen = validScreens.has(String(body?.targetScreen))
+        ? String(body.targetScreen)
+        : 'all';
+      const behavior = validBehaviors.has(String(body?.behavior))
+        ? String(body.behavior)
+        : 'slide';
+      const accentTone = validTones.has(String(body?.accentTone))
+        ? String(body.accentTone)
+        : 'orange';
+
+      const campaign = await store.createCampaign({
+        id: `cmp-${crypto.randomUUID().slice(0, 8)}`,
+        title,
+        subtitle: sanitizeShortString(body?.subtitle, 280) || undefined,
+        ctaLabel: sanitizeShortString(body?.ctaLabel, 60) || undefined,
+        targetEventId: sanitizeShortString(body?.targetEventId, 64) || undefined,
+        externalUrl: sanitizeSafeHttpUrl(body?.externalUrl, 300),
+        imageUrl: sanitizeSafeImageInput(body?.imageUrl),
+        kind: kind as PromoCampaign['kind'],
+        targetScreen: targetScreen as PromoCampaign['targetScreen'],
+        behavior: behavior as PromoCampaign['behavior'],
+        accentTone: accentTone as PromoCampaign['accentTone'],
+        autoHideSeconds: Math.max(0, Math.min(300, Math.round(Number(body?.autoHideSeconds) || 0))),
+        impressions: 0,
+        clicks: 0,
+        active: body?.active !== false,
+        createdAt: new Date().toISOString(),
+      });
+
+      await store.recordAudit(
+        actor.email,
+        `Publicou campanha (${campaign.kind})`,
+        campaign.title,
+        { severity: 'info', category: 'campaigns' }
+      );
+      return res.status(201).json({ campaign });
+    } catch (error) {
+      console.error('POST /api/admin/campaigns error:', error);
+      return res.status(500).json({ error: 'Erro interno ao criar campanha.' });
+    }
+  });
+
+  app.patch('/api/admin/campaigns/:id', requireAccess('manage_campaigns'), async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const id = sanitizeShortString(req.params.id, 64);
+      const body = req.body as Record<string, unknown>;
+      const patch: Partial<PromoCampaign> = {};
+
+      if (typeof body?.title === 'string' && body.title.trim().length >= 3) {
+        patch.title = sanitizeShortString(body.title, 160);
+      }
+      if (body?.subtitle !== undefined) {
+        patch.subtitle = sanitizeShortString(body.subtitle, 280) || undefined;
+      }
+      if (body?.ctaLabel !== undefined) {
+        patch.ctaLabel = sanitizeShortString(body.ctaLabel, 60) || undefined;
+      }
+      if (body?.targetEventId !== undefined) {
+        patch.targetEventId = sanitizeShortString(body.targetEventId, 64) || undefined;
+      }
+      if (body?.externalUrl !== undefined) {
+        patch.externalUrl = sanitizeSafeHttpUrl(body.externalUrl, 300);
+      }
+      if (body?.imageUrl !== undefined) {
+        patch.imageUrl = sanitizeSafeImageInput(body.imageUrl);
+      }
+      if (typeof body?.kind === 'string') patch.kind = body.kind as PromoCampaign['kind'];
+      if (typeof body?.targetScreen === 'string') {
+        patch.targetScreen = body.targetScreen as PromoCampaign['targetScreen'];
+      }
+      if (typeof body?.behavior === 'string') {
+        patch.behavior = body.behavior as PromoCampaign['behavior'];
+      }
+      if (typeof body?.accentTone === 'string') {
+        patch.accentTone = body.accentTone as PromoCampaign['accentTone'];
+      }
+      if (body?.autoHideSeconds !== undefined) {
+        patch.autoHideSeconds = Math.max(
+          0,
+          Math.min(300, Math.round(Number(body.autoHideSeconds) || 0))
+        );
+      }
+      if (typeof body?.active === 'boolean') {
+        patch.active = body.active;
+      }
+
+      const updated = await store.updateCampaign(id, patch);
+      if (!updated) {
+        return res.status(404).json({ error: 'Campanha não encontrada.' });
+      }
+      await store.recordAudit(
+        actor.email,
+        'Actualizou campanha/publicidade',
+        updated.title,
+        { severity: 'info', category: 'campaigns' }
+      );
+      return res.json({ campaign: updated });
+    } catch (error) {
+      console.error('PATCH /api/admin/campaigns/:id error:', error);
+      return res.status(500).json({ error: 'Erro interno ao actualizar campanha.' });
+    }
+  });
+
+  app.delete('/api/admin/campaigns/:id', requireAccess('manage_campaigns'), async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const id = sanitizeShortString(req.params.id, 64);
+      const removed = await store.deleteCampaign(id);
+      if (!removed) {
+        return res.status(404).json({ error: 'Campanha não encontrada.' });
+      }
+      await store.recordAudit(actor.email, 'Eliminou campanha/publicidade', id, {
+        severity: 'warning',
+        category: 'campaigns',
+      });
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error('DELETE /api/admin/campaigns/:id error:', error);
+      return res.status(500).json({ error: 'Erro ao eliminar campanha.' });
+    }
+  });
+
+  // =========================================================================
+  // REAL SYSTEM NOTIFICATIONS (BROADCAST & TARGETED USER MESSAGES)
+  // =========================================================================
+
+  app.get('/api/notifications', async (req, res) => {
+    try {
+      let actorRef: { id: string; role: UserRole } | undefined;
+      const token = extractBearerToken(req);
+      if (token) {
+        const resolved = await resolveActorFromRequest(req);
+        if (resolved.ok) {
+          actorRef = { id: resolved.actor.id, role: resolved.actor.role };
+        }
+      }
+      const list = await store.listVisibleNotificationsForActor(actorRef);
+      return res.json({ notifications: list });
+    } catch (error) {
+      console.error('GET /api/notifications error:', error);
+      return res.status(500).json({ error: 'Erro ao carregar notificações.' });
+    }
+  });
+
+  app.post('/api/notifications/:id/read', requireUser, async (req, res) => {
+    try {
+      const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+      const id = sanitizeShortString(req.params.id, 64);
+      await store.markNotificationRead(id, actor.id);
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error('POST /api/notifications/:id/read error:', error);
+      return res.status(500).json({ error: 'Erro ao marcar notificação como lida.' });
+    }
+  });
+
+  app.post(
+    '/api/admin/notifications',
+    requireAccess('manage_notifications'),
+    async (req, res) => {
+      try {
+        const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+        const body = req.body as Record<string, unknown>;
+        const title = sanitizeShortString(body?.title, 120);
+        const message = sanitizeShortString(body?.message, 480);
+        const type = ['info', 'promo', 'warning', 'urgent'].includes(String(body?.type))
+          ? (String(body.type) as 'info' | 'promo' | 'warning' | 'urgent')
+          : 'info';
+        const audience = ['all', 'users', 'organizers', 'specific'].includes(
+          String(body?.audience)
+        )
+          ? (String(body.audience) as 'all' | 'users' | 'organizers' | 'specific')
+          : 'all';
+
+        if (title.length < 3 || message.length < 5) {
+          return res.status(400).json({
+            error: 'Informe o título (mín. 3) e a mensagem da notificação (mín. 5 caracteres).',
+          });
+        }
+
+        let targetUserId: string | undefined;
+        let targetUserEmail: string | undefined;
+        if (audience === 'specific') {
+          const emailTarget = sanitizeShortString(body?.targetUserEmail, 120).toLowerCase();
+          const idTarget = sanitizeShortString(body?.targetUserId, 64);
+          const foundUser = idTarget
+            ? await store.findUserById(idTarget)
+            : emailTarget
+              ? await store.findUserByEmail(emailTarget)
+              : null;
+          if (!foundUser) {
+            return res.status(404).json({
+              error: 'Utilizador destinatário não encontrado para notificação directa.',
+            });
+          }
+          targetUserId = foundUser.id;
+          targetUserEmail = foundUser.email;
+        }
+
+        const ntf = await store.createNotification({
+          id: `ntf-${crypto.randomUUID().slice(0, 8)}`,
+          title,
+          message,
+          type,
+          audience,
+          targetUserId,
+          targetUserEmail,
+          ctaLabel: sanitizeShortString(body?.ctaLabel, 50) || undefined,
+          ctaUrl: sanitizeSafeHttpUrl(body?.ctaUrl, 300),
+          active: true,
+          readByUserIds: [],
+          createdBy: actor.email,
+          createdAt: new Date().toISOString(),
+        });
+
+        await store.recordAudit(
+          actor.email,
+          `Enviou notificação (${audience})`,
+          targetUserEmail ? `${ntf.title} -> ${targetUserEmail}` : ntf.title,
+          { severity: 'info', category: 'notifications' }
+        );
+        return res.status(201).json({ notification: ntf });
+      } catch (error) {
+        console.error('POST /api/admin/notifications error:', error);
+        return res.status(500).json({ error: 'Erro interno ao enviar notificação.' });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/admin/notifications/:id',
+    requireAccess('manage_notifications'),
+    async (req, res) => {
+      try {
+        const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+        const id = sanitizeShortString(req.params.id, 64);
+        const body = req.body as Record<string, unknown>;
+        const patch: Record<string, unknown> = {};
+        if (typeof body?.title === 'string' && body.title.trim().length >= 3) {
+          patch.title = sanitizeShortString(body.title, 120);
+        }
+        if (typeof body?.message === 'string' && body.message.trim().length >= 5) {
+          patch.message = sanitizeShortString(body.message, 480);
+        }
+        if (typeof body?.active === 'boolean') {
+          patch.active = body.active;
+        }
+        const updated = await store.updateNotification(id, patch);
+        if (!updated) {
+          return res.status(404).json({ error: 'Notificação não encontrada.' });
+        }
+        await store.recordAudit(actor.email, 'Actualizou notificação', updated.title, {
+          severity: 'info',
+          category: 'notifications',
+        });
+        return res.json({ notification: updated });
+      } catch (error) {
+        console.error('PATCH /api/admin/notifications/:id error:', error);
+        return res.status(500).json({ error: 'Erro ao actualizar notificação.' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/notifications/:id',
+    requireAccess('manage_notifications'),
+    async (req, res) => {
+      try {
+        const actor = (req as express.Request & { actor: ResolvedActor }).actor;
+        const id = sanitizeShortString(req.params.id, 64);
+        const removed = await store.deleteNotification(id);
+        if (!removed) {
+          return res.status(404).json({ error: 'Notificação não encontrada.' });
+        }
+        await store.recordAudit(actor.email, 'Eliminou notificação', id, {
+          severity: 'warning',
+          category: 'notifications',
+        });
+        return res.json({ ok: true });
+      } catch (error) {
+        console.error('DELETE /api/admin/notifications/:id error:', error);
+        return res.status(500).json({ error: 'Erro ao eliminar notificação.' });
+      }
+    }
+  );
+
+  // =========================================================================
+  // REAL SYSTEM TRAFFIC & VISIT ANALYTICS
+  // =========================================================================
+
+  app.post('/api/analytics/visit', async (req, res) => {
+    try {
+      const body = req.body as Record<string, unknown>;
+      const page = sanitizeShortString(body?.page, 48) || 'eventos';
+      const pathStr = sanitizeShortString(body?.path, 160) || `/${page}`;
+      const sessionId =
+        sanitizeShortString(body?.sessionId, 64) ||
+        crypto.createHash('sha256').update(req.ip || 'anon').digest('hex').slice(0, 16);
+      const eventId = sanitizeShortString(body?.eventId, 64) || undefined;
+      const deviceType =
+        body?.deviceType === 'mobile' || body?.deviceType === 'tablet'
+          ? body.deviceType
+          : 'desktop';
+      const referrer = sanitizeShortString(body?.referrer, 160) || undefined;
+
+      let userId: string | undefined;
+      const token = extractBearerToken(req);
+      if (token) {
+        const session = parseVerifiedSessionToken(token);
+        if (session && session.sub && !session.sub.startsWith('admin-')) {
+          userId = session.sub;
+        }
+      }
+
+      await store.recordPageVisit({
+        id: `vst-${crypto.randomUUID().slice(0, 8)}`,
+        sessionId,
+        page,
+        path: pathStr,
+        eventId,
+        userId,
+        deviceType,
+        referrer,
+        createdAt: new Date().toISOString(),
+      });
+      return res.status(201).json({ ok: true });
+    } catch {
+      return res.json({ ok: true });
+    }
+  });
+
+  app.get('/api/admin/analytics', requireAccess('view_analytics'), async (_req, res) => {
+    try {
+      const analytics = await store.getAnalyticsSummary();
+      return res.json({ analytics });
+    } catch (error) {
+      console.error('GET /api/admin/analytics error:', error);
+      return res.status(500).json({ error: 'Erro ao carregar visitas do sistema.' });
+    }
+  });
+
+  app.get('/api/admin/logs', requireAccess('view_audit'), async (_req, res) => {
+    try {
+      const [auditLogs, checkInLogs] = await Promise.all([
+        store.listAuditLogs(),
+        store.listCheckInLogs(),
+      ]);
+      return res.json({ auditLogs, checkInLogs });
+    } catch (error) {
+      console.error('GET /api/admin/logs error:', error);
+      return res.status(500).json({ error: 'Erro ao carregar logs do sistema.' });
+    }
   });
 
   return app;

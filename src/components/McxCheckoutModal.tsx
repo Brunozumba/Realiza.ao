@@ -34,6 +34,7 @@ interface McxCheckoutModalProps {
   onClose: () => void;
   onPaymentConfirmed: (order: OrderRecord, tickets: IssuedTicket[]) => void;
   onGoToTickets: () => void;
+  onInventoryChanged?: () => void;
 }
 
 const SERVICE_FEE_RATE = 0.05;
@@ -54,6 +55,7 @@ export function McxCheckoutModal({
   onClose,
   onPaymentConfirmed,
   onGoToTickets,
+  onInventoryChanged,
 }: McxCheckoutModalProps) {
   const [method, setMethod] = useState<PaymentMethod>('mcx_express');
   const [buyerName, setBuyerName] = useState('');
@@ -115,6 +117,9 @@ export function McxCheckoutModal({
         const res = await fetch(`/api/payments/mcx/status/${encodeURIComponent(tx.txId)}`);
         if (!res.ok) return;
         const latest = (await res.json()) as McxTransactionResponse;
+        if (latest.status !== tx.status) {
+          onInventoryChanged?.();
+        }
         setTx(latest);
       } catch {
         // Silent retry
@@ -125,7 +130,7 @@ export function McxCheckoutModal({
       window.clearInterval(timerInterval);
       window.clearInterval(pollInterval);
     };
-  }, [open, tx]);
+  }, [open, tx, onInventoryChanged]);
 
   useEffect(() => {
     if (!tx || tx.status !== 'AUTHORIZED' || !tx.tickets) return;
@@ -262,12 +267,17 @@ export function McxCheckoutModal({
 
       const data = (await response.json()) as McxTransactionResponse & {
         error?: string;
+        code?: string;
       };
       if (!response.ok) {
+        if (response.status === 409) {
+          onInventoryChanged?.();
+        }
         setFormError(data.error || 'Não foi possível iniciar o pagamento.');
         return;
       }
 
+      onInventoryChanged?.();
       setTx(data);
     } catch {
       setFormError('Falha de comunicação com o servidor de pagamentos. Tente novamente.');
@@ -299,6 +309,7 @@ export function McxCheckoutModal({
         setFormError(data.error || 'Não foi possível processar a resposta.');
         return;
       }
+      onInventoryChanged?.();
       setTx(data);
     } catch {
       setFormError('Erro ao comunicar com o simulador de pagamento.');

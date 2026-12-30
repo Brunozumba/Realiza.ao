@@ -1,14 +1,22 @@
-import type { PartnerCategory, StaffPermission, UserRole } from '../types';
+import type {
+  PartnerCategory,
+  StaffPermission,
+  UserAccountStatus,
+  UserRole,
+} from '../types';
 
 export const ALL_STAFF_PERMISSIONS: StaffPermission[] = [
   'manage_events',
   'manage_campaigns',
+  'manage_notifications',
+  'manage_cms',
   'manage_partners',
   'manage_users',
   'view_transactions',
   'manage_resales',
   'manage_coupons',
   'manage_settings',
+  'view_analytics',
   'view_audit',
 ];
 
@@ -26,9 +34,21 @@ export const PERMISSION_CATALOG: Array<{
   },
   {
     id: 'manage_campaigns',
-    label: 'Banners, Flyers & Popups',
-    description: 'Criar e gerir campanhas promocionais, popups e comportamentos de ecrã.',
+    label: 'Anúncios, Popups, Banners & CTAs',
+    description: 'Criar e gerir publicidades, flyers, popups e barras CTA em todas as telas.',
     sensitivity: 'standard',
+  },
+  {
+    id: 'manage_notifications',
+    label: 'Notificações & Comunicados',
+    description: 'Enviar notificações em tempo real para todos os utilizadores ou contas específicas.',
+    sensitivity: 'standard',
+  },
+  {
+    id: 'manage_cms',
+    label: 'Editor de Textos das Páginas (CMS)',
+    description: 'Editar títulos, subtítulos, CTAs e textos institucionais de todas as páginas.',
+    sensitivity: 'elevated',
   },
   {
     id: 'manage_partners',
@@ -38,8 +58,8 @@ export const PERMISSION_CATALOG: Array<{
   },
   {
     id: 'manage_users',
-    label: 'Clientes & Organizadores',
-    description: 'Criar, activar ou suspender contas de clientes normais e organizadores.',
+    label: 'Clientes, Suspensão & Moderação',
+    description: 'Criar, editar, suspender, bloquear, banir ou remover contas de utilizadores.',
     sensitivity: 'elevated',
   },
   {
@@ -61,6 +81,12 @@ export const PERMISSION_CATALOG: Array<{
     sensitivity: 'elevated',
   },
   {
+    id: 'view_analytics',
+    label: 'Visitas & Tráfego do Sistema',
+    description: 'Acompanhar visitas diárias, páginas mais acedidas, dispositivos e tráfego real.',
+    sensitivity: 'standard',
+  },
+  {
     id: 'manage_settings',
     label: 'Configurações EMIS & Taxas',
     description: 'Alterar taxa SafeTicket, entidade EMIS e avisos operacionais.',
@@ -68,8 +94,8 @@ export const PERMISSION_CATALOG: Array<{
   },
   {
     id: 'view_audit',
-    label: 'Auditoria de Segurança',
-    description: 'Visualizar o histórico completo de acções administrativas e acessos.',
+    label: 'Logs & Eventos de Segurança',
+    description: 'Consultar o registo completo de logs, alertas de segurança e auditoria.',
     sensitivity: 'critical',
   },
 ];
@@ -84,27 +110,60 @@ export const STAFF_ROLE_PRESETS: Array<{
     id: 'events_ops',
     label: 'Gestor de Eventos & Bilheteira',
     department: 'Operações de Eventos',
-    permissions: ['manage_events', 'manage_campaigns'],
+    permissions: ['manage_events', 'manage_campaigns', 'view_analytics'],
   },
   {
-    id: 'marketing_partners',
-    label: 'Marketing, Parceiros & Marca',
-    department: 'Marketing & Parcerias',
-    permissions: ['manage_campaigns', 'manage_partners', 'manage_coupons'],
+    id: 'marketing_cms',
+    label: 'Marketing, Anúncios & CMS',
+    department: 'Marketing & Conteúdo',
+    permissions: [
+      'manage_campaigns',
+      'manage_notifications',
+      'manage_cms',
+      'manage_partners',
+      'manage_coupons',
+      'view_analytics',
+    ],
   },
   {
     id: 'support_moderation',
-    label: 'Suporte & Moderação SafeTicket',
-    department: 'Apoio ao Cliente',
-    permissions: ['manage_users', 'manage_resales'],
+    label: 'Suporte & Moderação de Contas',
+    department: 'Apoio ao Cliente & Segurança',
+    permissions: ['manage_users', 'manage_notifications', 'manage_resales'],
   },
   {
-    id: 'finance_mcx',
-    label: 'Financeiro & Reconciliação MCX',
-    department: 'Financeiro EMIS',
-    permissions: ['view_transactions', 'manage_resales', 'view_audit'],
+    id: 'finance_audit',
+    label: 'Financeiro, Tráfego & Auditoria',
+    department: 'Financeiro & Compliance',
+    permissions: ['view_transactions', 'manage_resales', 'view_analytics', 'view_audit'],
   },
 ];
+
+export const ACCOUNT_STATUS_META: Record<
+  UserAccountStatus,
+  { label: string; tone: 'success' | 'warning' | 'danger' | 'critical'; description: string }
+> = {
+  ACTIVE: {
+    label: 'Activo',
+    tone: 'success',
+    description: 'Acesso normal autorizado à plataforma.',
+  },
+  SUSPENDED: {
+    label: 'Suspenso',
+    tone: 'warning',
+    description: 'Acesso temporariamente suspenso até reactivação.',
+  },
+  BLOCKED: {
+    label: 'Bloqueado',
+    tone: 'danger',
+    description: 'Conta bloqueada preventivamente por segurança.',
+  },
+  BANNED: {
+    label: 'Banido',
+    tone: 'critical',
+    description: 'Conta banida permanentemente de toda a plataforma.',
+  },
+};
 
 export const ROLE_META: Record<
   UserRole,

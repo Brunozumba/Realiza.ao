@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  BellRing,
+  Flame,
   ImagePlus,
   Plus,
   Save,
@@ -8,13 +10,25 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import type { EventCategory, TicketEvent, TicketTier } from '../types';
+import type {
+  EventCategory,
+  EventSalesConfig,
+  SoldOutAction,
+  TicketEvent,
+  TicketTier,
+  TierStockStatus,
+} from '../types';
 import { formatKz } from '../utils/format';
 import {
   computePriceTrend,
   readImageFileAsDataUrl,
   sanitizeImageSource,
 } from '../utils/media';
+import {
+  formatScarcityMessage,
+  getTierStock,
+  resolveEventSalesConfig,
+} from '../utils/ticketing';
 import { EventImage } from './EventImage';
 import { PriceChangeTag } from './PriceChangeTag';
 
@@ -50,11 +64,23 @@ export function EventTicketEditorModal({
   const [timeLabel, setTimeLabel] = useState(event.timeLabel);
   const [imageUrl, setImageUrl] = useState(event.imageUrl);
   const [bannerUrl, setBannerUrl] = useState(event.bannerUrl || '');
+  const [salesConfig, setSalesConfig] = useState<EventSalesConfig>(() =>
+    resolveEventSalesConfig(event)
+  );
   const [tiers, setTiers] = useState<EditableTier[]>(() =>
-    event.tiers.map((t) => ({
-      ...t,
-      originalPriceKz: t.priceKz,
-    }))
+    event.tiers.map((t) => {
+      const stock = getTierStock(t);
+      return {
+        ...t,
+        capacity: stock.quantidade_total,
+        sold: stock.quantidade_vendida,
+        quantidade_total: stock.quantidade_total,
+        quantidade_vendida: stock.quantidade_vendida,
+        quantidade_reservada: stock.quantidade_reservada,
+        status: stock.status,
+        originalPriceKz: t.priceKz,
+      };
+    })
   );
   const [error, setError] = useState<string | null>(null);
 
@@ -129,6 +155,10 @@ export function EventTicketEditorModal({
         originalPriceKz: 10000,
         capacity: 100,
         sold: 0,
+        quantidade_total: 100,
+        quantidade_vendida: 0,
+        quantidade_reservada: 0,
+        status: 'ATIVO',
         perks: ['Bilhete digital realiza.ao', 'Multicaixa Express'],
       },
     ]);
@@ -187,6 +217,15 @@ export function EventTicketEditorModal({
         const cleanPrice = Math.round(tier.priceKz);
         const priceChanged = cleanPrice !== originalPriceKz;
         const safeTierImg = sanitizeImageSource(tier.ticketBannerUrl);
+        const cleanCap = Math.round(tier.capacity);
+        const cleanSold = Math.max(0, Math.round(tier.sold));
+        const cleanReserved = Math.max(0, Math.round(tier.quantidade_reservada || 0));
+        const nextStatus: TierStockStatus =
+          tier.status === 'PAUSADO'
+            ? 'PAUSADO'
+            : cleanSold >= cleanCap
+              ? 'ESGOTADO'
+              : 'ATIVO';
 
         return {
           ...tier,
@@ -196,13 +235,33 @@ export function EventTicketEditorModal({
           previousPriceKz: priceChanged ? originalPriceKz : tier.previousPriceKz,
           priceUpdatedAt: priceChanged ? now : tier.priceUpdatedAt,
           ticketBannerUrl: safeTierImg || undefined,
-          capacity: Math.round(tier.capacity),
+          capacity: cleanCap,
+          sold: cleanSold,
+          quantidade_total: cleanCap,
+          quantidade_vendida: cleanSold,
+          quantidade_reservada: cleanReserved,
+          status: nextStatus,
         };
       }
     );
 
     const safeCover = sanitizeImageSource(imageUrl) || event.imageUrl;
     const safeBanner = sanitizeImageSource(bannerUrl) || undefined;
+
+    const cleanSalesConfig: EventSalesConfig = {
+      limite_alerta_escassez: Math.max(
+        1,
+        Math.round(Number(salesConfig.limite_alerta_escassez) || 10)
+      ),
+      scarcityUnit: salesConfig.scarcityUnit === 'percent' ? 'percent' : 'units',
+      mostrar_quantidade_exata: Boolean(salesConfig.mostrar_quantidade_exata),
+      texto_cta_escassez:
+        salesConfig.texto_cta_escassez.trim() ||
+        'Restam apenas {X} bilhetes! Garanta o seu agora.',
+      acao_quando_esgotado: salesConfig.acao_quando_esgotado,
+      whatsappContact: salesConfig.whatsappContact?.trim() || undefined,
+      contactLabel: salesConfig.contactLabel?.trim() || undefined,
+    };
 
     onSave({
       ...event,
@@ -216,6 +275,7 @@ export function EventTicketEditorModal({
       timeLabel: timeLabel.trim() || event.timeLabel,
       imageUrl: safeCover,
       bannerUrl: safeBanner,
+      salesConfig: cleanSalesConfig,
       tiers: nextTiers,
     });
     onClose();
@@ -469,20 +529,59 @@ export function EventTicketEditorModal({
                     key={tier.id}
                     className="rounded-xl border border-[#DCEBF6] dark:border-[#262A35] bg-[#F8FAFC] dark:bg-[#0E1016] p-4 space-y-3.5"
                   >
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs font-bold text-[#0284C7] dark:text-[#89CFF0]">
-                        Ingresso #{idx + 1} · {tier.sold} vendidos
-                      </span>
-                      {tiers.length > 1 && tier.sold === 0 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTier(tier.id)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#64748B] hover:text-[#DC2626]"
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-[#0284C7] dark:text-[#89CFF0] tabular-nums">
+                          Ingresso #{idx + 1} · {tier.sold}/{tier.capacity} vendidos
+                          {(tier.quantidade_reservada || 0) > 0
+                            ? ` · ${tier.quantidade_reservada} reservados`
+                            : ''}
+                        </span>
+                        {tier.sold >= tier.capacity && (
+                          <span className="px-2 py-0.5 rounded-md bg-[#FEE2E2] dark:bg-[#3A161A] text-[#B91C1C] dark:text-[#FCA5A5] text-[10px] font-bold uppercase">
+                            ESGOTADO
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2.5">
+                        <select
+                          aria-label={`Estado do lote ${tier.name}`}
+                          value={
+                            tier.status === 'PAUSADO'
+                              ? 'PAUSADO'
+                              : tier.sold >= tier.capacity
+                                ? 'ESGOTADO'
+                                : 'ATIVO'
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value as TierStockStatus;
+                            if (val === 'ATIVO' || val === 'PAUSADO') {
+                              updateTierField(tier.id, 'status', val);
+                            }
+                          }}
+                          className="h-7 px-2.5 rounded-lg border border-[#DCEBF6] dark:border-[#282D3A] bg-white dark:bg-[#14161C] text-[11px] font-semibold text-[#0A0A0C] dark:text-white"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Remover</span>
-                        </button>
-                      )}
+                          <option value="ATIVO" disabled={tier.sold >= tier.capacity}>
+                            ATIVO (Em venda)
+                          </option>
+                          <option value="PAUSADO">PAUSADO (Suspender vendas)</option>
+                          {tier.sold >= tier.capacity && (
+                            <option value="ESGOTADO">ESGOTADO (Automático)</option>
+                          )}
+                        </select>
+
+                        {tiers.length > 1 && tier.sold === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTier(tier.id)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#64748B] hover:text-[#DC2626]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remover</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -653,6 +752,154 @@ export function EventTicketEditorModal({
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Section 3: Module 4 — Configurações de Venda e Alertas */}
+          <div className="pt-5 border-t border-[#E8EDF2] dark:border-[#232734] space-y-4">
+            <div className="flex items-start gap-2.5">
+              <BellRing className="w-4 h-4 text-[#FF5A00] shrink-0 mt-0.5" />
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#0A0A0C] dark:text-white">
+                  Configurações de Venda e Alertas
+                </h3>
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+                  Defina quando activar os avisos automáticos de escassez e o comportamento da página quando os bilhetes esgotarem.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#DCEBF6] dark:border-[#262A35] bg-[#F8FAFC] dark:bg-[#0E1016] p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                <div className="sm:col-span-5 space-y-1">
+                  <label className="text-[11px] font-semibold text-[#475569] dark:text-[#94A3B8]">
+                    Limite de alerta de escassez
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={salesConfig.scarcityUnit === 'percent' ? 95 : 5000}
+                      value={salesConfig.limite_alerta_escassez}
+                      onChange={(e) =>
+                        setSalesConfig((prev) => ({
+                          ...prev,
+                          limite_alerta_escassez: Math.max(1, Number(e.target.value) || 1),
+                        }))
+                      }
+                      className={`${inputCls} font-mono tabular-nums`}
+                    />
+                    <select
+                      value={salesConfig.scarcityUnit}
+                      onChange={(e) =>
+                        setSalesConfig((prev) => ({
+                          ...prev,
+                          scarcityUnit:
+                            e.target.value === 'percent' ? 'percent' : 'units',
+                        }))
+                      }
+                      aria-label="Unidade do limite de escassez"
+                      className="px-2.5 h-10 rounded-xl border border-[#DCEBF6] dark:border-[#282D3A] bg-white dark:bg-[#14161C] text-xs font-semibold text-[#0A0A0C] dark:text-white shrink-0"
+                    >
+                      <option value="units">unidades</option>
+                      <option value="percent">% do lote</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="sm:col-span-7 space-y-1">
+                  <label className="text-[11px] font-semibold text-[#475569] dark:text-[#94A3B8]">
+                    Texto do aviso de escassez (use {'{X}'} para o número restante)
+                  </label>
+                  <input
+                    type="text"
+                    value={salesConfig.texto_cta_escassez}
+                    onChange={(e) =>
+                      setSalesConfig((prev) => ({
+                        ...prev,
+                        texto_cta_escassez: e.target.value,
+                      }))
+                    }
+                    placeholder="Restam apenas {X} bilhetes! Garanta o seu agora."
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2.5 cursor-pointer text-xs font-medium text-[#0A0A0C] dark:text-white">
+                  <input
+                    type="checkbox"
+                    checked={salesConfig.mostrar_quantidade_exata}
+                    onChange={(e) =>
+                      setSalesConfig((prev) => ({
+                        ...prev,
+                        mostrar_quantidade_exata: e.target.checked,
+                      }))
+                    }
+                    className="w-4 h-4 accent-[#FF5A00] rounded"
+                  />
+                  <span>
+                    Mostrar número exacto de bilhetes restantes (desmarque para mostrar apenas “Últimos bilhetes”)
+                  </span>
+                </label>
+              </div>
+
+              {/* Live preview of scarcity banner */}
+              <div className="rounded-lg bg-[#FFF5EE] dark:bg-[#291409] border border-[#FDBA74] dark:border-[#9A3412] px-3 py-2 flex items-center gap-2 text-xs font-semibold text-[#C2410C] dark:text-[#FDBA74]">
+                <Flame className="w-3.5 h-3.5 text-[#FF5A00] shrink-0" />
+                <span>
+                  Pré-visualização:{' '}
+                  {formatScarcityMessage(
+                    Math.min(5, salesConfig.limite_alerta_escassez),
+                    salesConfig
+                  )}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-[#E2EAF0] dark:border-[#242834]">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[#475569] dark:text-[#94A3B8]">
+                    Acção automática quando esgotar
+                  </label>
+                  <select
+                    value={salesConfig.acao_quando_esgotado}
+                    onChange={(e) =>
+                      setSalesConfig((prev) => ({
+                        ...prev,
+                        acao_quando_esgotado: e.target.value as SoldOutAction,
+                      }))
+                    }
+                    className={inputCls}
+                  >
+                    <option value="WAITLIST">Ativar Lista de Espera</option>
+                    <option value="WHATSAPP_CONTACT">
+                      Mostrar botão de contacto / WhatsApp
+                    </option>
+                    <option value="SOLD_OUT_ONLY">Apenas mostrar Esgotado</option>
+                  </select>
+                </div>
+
+                {salesConfig.acao_quando_esgotado === 'WHATSAPP_CONTACT' && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-[#475569] dark:text-[#94A3B8]">
+                      Número WhatsApp da produção (+244)
+                    </label>
+                    <input
+                      type="tel"
+                      value={salesConfig.whatsappContact || ''}
+                      onChange={(e) =>
+                        setSalesConfig((prev) => ({
+                          ...prev,
+                          whatsappContact: e.target.value,
+                        }))
+                      }
+                      placeholder="923 456 789"
+                      className={`${inputCls} font-mono tabular-nums`}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
