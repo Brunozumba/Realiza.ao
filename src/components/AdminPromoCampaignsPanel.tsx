@@ -4,7 +4,6 @@ import {
   EyeOff,
   ImagePlus,
   Megaphone,
-  MousePointerClick,
   Pencil,
   Plus,
   Save,
@@ -23,21 +22,18 @@ import type {
 import { readImageFileAsDataUrl } from '../utils/media';
 
 interface AdminPromoCampaignsPanelProps {
-  adminToken: string;
   campaigns: PromoCampaign[];
   events: TicketEvent[];
-  onRefresh: () => void;
-  onCampaignsChanged: () => void;
-  onNotice: (msg: string) => void;
-  onError: (msg: string) => void;
+  onCreateCampaign: (campaign: PromoCampaign) => void;
+  onUpdateCampaign: (campaign: PromoCampaign) => void;
+  onToggleCampaign: (campaignId: string) => void;
+  onDeleteCampaign: (campaignId: string) => void;
 }
 
 const KIND_OPTIONS: Array<{ id: PromoCreativeKind; label: string; hint: string }> = [
   { id: 'banner', label: 'Banner Principal', hint: 'Faixa larga de destaque (desliza em carrossel se houver vários)' },
   { id: 'flyer', label: 'Flyer Promocional', hint: 'Cartaz editorial sem cortes com ampliação' },
   { id: 'popup', label: 'Popup Modal', hint: 'Janela destacada ao abrir a tela escolhida' },
-  { id: 'cta_bar', label: 'Barra CTA de Conversão', hint: 'Bloco focado em conversão directa com botão de destaque' },
-  { id: 'ad_spotlight', label: 'Anúncio / Publicidade Patrocinada', hint: 'Espaço publicitário para marcas e patrocinadores' },
   { id: 'ticker', label: 'Faixa Deslizante (Ticker)', hint: 'Barra contínua no topo da tela' },
   { id: 'floating_card', label: 'Cartão Flutuante', hint: 'Aviso elegante flutuante no canto inferior' },
 ];
@@ -69,8 +65,6 @@ const KIND_LABELS: Record<PromoCreativeKind, string> = {
   banner: 'Banner',
   flyer: 'Flyer',
   popup: 'Popup',
-  cta_bar: 'Barra CTA',
-  ad_spotlight: 'Publicidade',
   ticker: 'Faixa Ticker',
   floating_card: 'Cartão Flutuante',
 };
@@ -93,17 +87,15 @@ const BEHAVIOR_LABELS: Record<PromoBehavior, string> = {
 };
 
 export function AdminPromoCampaignsPanel({
-  adminToken,
   campaigns,
   events,
-  onRefresh,
-  onCampaignsChanged,
-  onNotice,
-  onError,
+  onCreateCampaign,
+  onUpdateCampaign,
+  onToggleCampaign,
+  onDeleteCampaign,
 }: AdminPromoCampaignsPanelProps) {
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
@@ -116,7 +108,7 @@ export function AdminPromoCampaignsPanel({
   const [externalUrl, setExternalUrl] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [autoHideSeconds, setAutoHideSeconds] = useState<string>('0');
-  const [formError, setFormError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const resetForm = () => {
     setEditingId(null);
@@ -131,7 +123,7 @@ export function AdminPromoCampaignsPanel({
     setExternalUrl('');
     setImageUrl('');
     setAutoHideSeconds('0');
-    setFormError(null);
+    setError(null);
   };
 
   const openCreateForm = () => {
@@ -152,7 +144,7 @@ export function AdminPromoCampaignsPanel({
     setExternalUrl(campaign.externalUrl || '');
     setImageUrl(campaign.imageUrl || '');
     setAutoHideSeconds(String(campaign.autoHideSeconds || 0));
-    setFormError(null);
+    setError(null);
     setFormOpen(true);
   };
 
@@ -161,36 +153,51 @@ export function AdminPromoCampaignsPanel({
     if (!file) return;
     const res = await readImageFileAsDataUrl(file);
     if (!res.ok) {
-      setFormError(res.error);
+      setError(res.error);
       return;
     }
     setImageUrl(res.dataUrl);
-    setFormError(null);
+    setError(null);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setFormError(null);
+    setError(null);
 
     if (title.trim().length < 3) {
-      setFormError('Indique um título com pelo menos 3 caracteres.');
+      setError('Indique um título com pelo menos 3 caracteres.');
       return;
     }
 
     const trimmedUrl = externalUrl.trim();
     if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
-      setFormError('O link externo deve começar com https:// ou http://.');
+      setError('O link externo deve começar com https:// ou http://.');
       return;
     }
 
-    const hideSecs = Math.max(
-      0,
-      Math.min(120, Math.round(Number(autoHideSeconds) || 0))
-    );
+    const hideSecs = Math.max(0, Math.min(120, Math.round(Number(autoHideSeconds) || 0)));
 
-    setSubmitting(true);
-    try {
-      const payload = {
+    if (editingId) {
+      const existing = campaigns.find((c) => c.id === editingId);
+      if (existing) {
+        onUpdateCampaign({
+          ...existing,
+          title: title.trim(),
+          subtitle: subtitle.trim() || undefined,
+          ctaLabel: ctaLabel.trim() || 'Ver agora',
+          kind,
+          targetScreen,
+          behavior,
+          accentTone,
+          targetEventId: targetEventId || undefined,
+          externalUrl: trimmedUrl || undefined,
+          imageUrl: imageUrl || undefined,
+          autoHideSeconds: hideSecs,
+        });
+      }
+    } else {
+      const newCampaign: PromoCampaign = {
+        id: `cmp-${Date.now()}`,
         title: title.trim(),
         subtitle: subtitle.trim() || undefined,
         ctaLabel: ctaLabel.trim() || 'Ver agora',
@@ -202,84 +209,14 @@ export function AdminPromoCampaignsPanel({
         externalUrl: trimmedUrl || undefined,
         imageUrl: imageUrl || undefined,
         autoHideSeconds: hideSecs,
+        active: true,
+        createdAt: new Date().toISOString(),
       };
-      const url = editingId
-        ? `/api/admin/campaigns/${encodeURIComponent(editingId)}`
-        : '/api/admin/campaigns';
-      const res = await fetch(url, {
-        method: editingId ? 'PATCH' : 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setFormError(data.error || 'Não foi possível guardar a campanha.');
-        return;
-      }
-
-      resetForm();
-      setFormOpen(false);
-      onNotice(
-        editingId
-          ? 'Campanha actualizada na base de dados.'
-          : 'Nova campanha publicada em produção nas telas seleccionadas.'
-      );
-      onRefresh();
-      onCampaignsChanged();
-    } catch {
-      onError('Erro de comunicação ao guardar campanha.');
-    } finally {
-      setSubmitting(false);
+      onCreateCampaign(newCampaign);
     }
-  };
 
-  const handleToggle = async (c: PromoCampaign) => {
-    try {
-      const res = await fetch(
-        `/api/admin/campaigns/${encodeURIComponent(c.id)}`,
-        {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${adminToken}`,
-          },
-          body: JSON.stringify({ active: !c.active }),
-        }
-      );
-      if (!res.ok) {
-        onError('Erro ao alterar estado da campanha.');
-        return;
-      }
-      onNotice(c.active ? 'Campanha pausada.' : 'Campanha activada nas telas.');
-      onRefresh();
-      onCampaignsChanged();
-    } catch {
-      onError('Falha de ligação ao actualizar campanha.');
-    }
-  };
-
-  const handleDelete = async (c: PromoCampaign) => {
-    try {
-      const res = await fetch(
-        `/api/admin/campaigns/${encodeURIComponent(c.id)}`,
-        {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${adminToken}` },
-        }
-      );
-      if (!res.ok) {
-        onError('Não foi possível eliminar a campanha.');
-        return;
-      }
-      onNotice(`Campanha "${c.title}" removida.`);
-      onRefresh();
-      onCampaignsChanged();
-    } catch {
-      onError('Erro de comunicação ao remover campanha.');
-    }
+    resetForm();
+    setFormOpen(false);
   };
 
   const inputCls =
@@ -290,10 +227,10 @@ export function AdminPromoCampaignsPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-bold text-[#0A0A0C] dark:text-white">
-            Anúncios, Popups, Publicidades & CTAs ({campaigns.length})
+            Banners, Flyers, Popups & Avisos ({campaigns.length})
           </h2>
           <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-            Publique banners, flyers, popups, barras CTA e publicidades patrocinadas com persistência real e contagem de impressões e cliques.
+            Publique peças promocionais nas telas do sistema e no Painel do Utilizador e defina o comportamento (deslizar, desaparecer, esticar, flutuar, zoom ou barra fixa).
           </p>
         </div>
 
@@ -303,7 +240,7 @@ export function AdminPromoCampaignsPanel({
           className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-[#FF5A00] hover:bg-[#E04E00] text-white text-xs font-semibold whitespace-nowrap"
         >
           {formOpen ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-          <span>{formOpen ? 'Fechar editor' : 'Nova Peça / Anúncio'}</span>
+          <span>{formOpen ? 'Fechar editor' : 'Nova Peça / Campanha'}</span>
         </button>
       </div>
 
@@ -317,9 +254,7 @@ export function AdminPromoCampaignsPanel({
             <h3 className="font-display text-base font-bold text-[#0A0A0C] dark:text-white flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#FF5A00]" />
               <span>
-                {editingId
-                  ? 'Editar peça publicitária / CTA'
-                  : 'Criar anúncio, popup, banner ou CTA'}
+                {editingId ? 'Editar campanha promocional' : 'Criar banner, flyer ou popup'}
               </span>
             </h3>
             {editingId && (
@@ -334,6 +269,7 @@ export function AdminPromoCampaignsPanel({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Kind */}
             <div className="space-y-1">
               <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
                 Formato da peça
@@ -354,6 +290,7 @@ export function AdminPromoCampaignsPanel({
               </p>
             </div>
 
+            {/* Target Screen */}
             <div className="space-y-1">
               <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
                 Onde exibir (Tela de destino)
@@ -371,6 +308,7 @@ export function AdminPromoCampaignsPanel({
               </select>
             </div>
 
+            {/* Behavior Selector */}
             <div className="md:col-span-2 space-y-1.5">
               <span className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
                 Comportamento / Animação na tela
@@ -401,9 +339,10 @@ export function AdminPromoCampaignsPanel({
               </div>
             </div>
 
+            {/* Title & Subtitle */}
             <div className="md:col-span-2 space-y-1">
               <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
-                Título da campanha / anúncio
+                Título da campanha
               </label>
               <input
                 type="text"
@@ -428,6 +367,7 @@ export function AdminPromoCampaignsPanel({
               />
             </div>
 
+            {/* Linked Event & CTA */}
             <div className="space-y-1">
               <label className="text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
                 Ligar a um evento (ao clicar abre o evento)
@@ -486,6 +426,7 @@ export function AdminPromoCampaignsPanel({
               />
             </div>
 
+            {/* Accent Tone */}
             <div className="space-y-1.5">
               <span className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
                 Paleta visual (Cores realiza.ao)
@@ -509,14 +450,15 @@ export function AdminPromoCampaignsPanel({
               </div>
             </div>
 
+            {/* Image Upload */}
             <div className="space-y-1.5">
               <span className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]">
-                Imagem da peça / banner / anúncio
+                Imagem do banner / flyer / popup
               </span>
               <div className="flex flex-wrap items-center gap-3">
                 <label className="inline-flex items-center gap-2 px-3.5 h-9 rounded-xl border border-dashed border-[#89CFF0] bg-[#EFF8FE] dark:bg-[#0A0A0C] text-xs font-semibold text-[#0A0A0C] dark:text-[#89CFF0] hover:border-[#FF5A00] cursor-pointer">
                   <ImagePlus className="w-4 h-4 text-[#FF5A00]" />
-                  <span>{imageUrl ? 'Trocar imagem' : 'Carregar arte'}</span>
+                  <span>{imageUrl ? 'Trocar imagem' : 'Carregar banner / flyer'}</span>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/gif"
@@ -544,9 +486,9 @@ export function AdminPromoCampaignsPanel({
             </div>
           </div>
 
-          {formError && (
+          {error && (
             <p className="text-xs font-semibold text-[#DC2626] dark:text-[#F87171]">
-              {formError}
+              {error}
             </p>
           )}
 
@@ -563,17 +505,10 @@ export function AdminPromoCampaignsPanel({
             </button>
             <button
               type="submit"
-              disabled={submitting}
-              className="inline-flex items-center gap-1.5 px-5 h-9 rounded-xl bg-[#FF5A00] hover:bg-[#E04E00] disabled:opacity-60 text-white text-xs font-bold"
+              className="inline-flex items-center gap-1.5 px-5 h-9 rounded-xl bg-[#FF5A00] hover:bg-[#E04E00] text-white text-xs font-bold"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>
-                {submitting
-                  ? 'A guardar...'
-                  : editingId
-                    ? 'Guardar alterações'
-                    : 'Publicar nas telas'}
-              </span>
+              <span>{editingId ? 'Guardar alterações' : 'Publicar nas telas'}</span>
             </button>
           </div>
         </form>
@@ -587,7 +522,7 @@ export function AdminPromoCampaignsPanel({
             Nenhuma campanha promocional criada ainda
           </p>
           <p className="text-xs text-[#64748B] dark:text-[#94A3B8] max-w-md mx-auto">
-            Crie banners, popups, barras CTA ou anúncios patrocinados com persistência real na base de dados.
+            Crie banners deslizantes, flyers expansíveis, popups ou faixas de aviso para exibir na loja ou no Painel do Utilizador.
           </p>
           <button
             type="button"
@@ -602,10 +537,6 @@ export function AdminPromoCampaignsPanel({
         <div className="grid grid-cols-1 gap-3">
           {campaigns.map((c) => {
             const linkedEvt = events.find((e) => e.id === c.targetEventId);
-            const impressions = c.impressions || 0;
-            const clicks = c.clicks || 0;
-            const ctr =
-              impressions > 0 ? ((clicks / impressions) * 100).toFixed(1) : '0.0';
             return (
               <div
                 key={c.id}
@@ -626,9 +557,7 @@ export function AdminPromoCampaignsPanel({
 
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold">
-                      <span className="text-[#FF5A00]">
-                        {KIND_LABELS[c.kind] || c.kind}
-                      </span>
+                      <span className="text-[#FF5A00]">{KIND_LABELS[c.kind]}</span>
                       <span className="text-[#94A3B8]">·</span>
                       <span className="text-[#0284C7] dark:text-[#89CFF0]">
                         {SCREEN_LABELS[c.targetScreen]}
@@ -637,13 +566,14 @@ export function AdminPromoCampaignsPanel({
                       <span className="text-[#475569] dark:text-[#CBD5E1]">
                         {BEHAVIOR_LABELS[c.behavior]}
                       </span>
-                      <span className="text-[#94A3B8]">·</span>
-                      <span className="inline-flex items-center gap-1 font-mono text-[#64748B] dark:text-[#94A3B8] tabular-nums">
-                        <Eye className="w-3 h-3" />
-                        {impressions}
-                        <MousePointerClick className="w-3 h-3 ml-1" />
-                        {clicks} ({ctr}%)
-                      </span>
+                      {c.autoHideSeconds ? (
+                        <>
+                          <span className="text-[#94A3B8]">·</span>
+                          <span className="font-mono text-[#64748B]">
+                            Oculta em {c.autoHideSeconds}s
+                          </span>
+                        </>
+                      ) : null}
                     </div>
                     <p className="font-semibold text-sm text-[#0A0A0C] dark:text-white truncate">
                       {c.title}
@@ -657,7 +587,7 @@ export function AdminPromoCampaignsPanel({
                 <div className="flex items-center justify-end gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => handleToggle(c)}
+                    onClick={() => onToggleCampaign(c.id)}
                     className={`inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border text-xs font-semibold transition-colors ${
                       c.active
                         ? 'border-[#BBF7D0] dark:border-[#166534] bg-[#F0FDF4] dark:bg-[#0D2818] text-[#15803D] dark:text-[#4ADE80]'
@@ -686,7 +616,7 @@ export function AdminPromoCampaignsPanel({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDelete(c)}
+                    onClick={() => onDeleteCampaign(c.id)}
                     aria-label={`Eliminar campanha ${c.title}`}
                     className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#DC2626] hover:bg-[#FEF2F2] dark:hover:bg-[#2A1215]"
                   >

@@ -1,32 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  BarChart3,
-  Bell,
   Briefcase,
   CalendarDays,
   CheckCircle2,
   Download,
-  ExternalLink,
-  FileText,
   Handshake,
   ImagePlus,
   LayoutDashboard,
   LogOut,
   Megaphone,
-  Menu,
-  Moon,
   Pencil,
   Plus,
   Receipt,
   RefreshCw,
   Repeat,
-  ScrollText,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Star,
-  Sun,
   Tag,
   Trash2,
   Users,
@@ -35,14 +27,12 @@ import {
 import type {
   AdminOverviewResponse,
   AuthUser,
-  CheckInLog,
   EventCategory,
   IssuedTicket,
   OrderRecord,
   PromoCampaign,
   ResaleListing,
   SellerEscrowEntry,
-  SiteContentMap,
   StaffPermission,
   TicketEvent,
 } from '../types';
@@ -54,12 +44,8 @@ import {
   PERMISSION_CATALOG,
   ROLE_META,
 } from '../utils/rbac';
-import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
-import { AdminCmsEditorPanel } from './AdminCmsEditorPanel';
-import { AdminNotificationsPanel } from './AdminNotificationsPanel';
 import { AdminPartnersTestimonialsPanel } from './AdminPartnersTestimonialsPanel';
 import { AdminPromoCampaignsPanel } from './AdminPromoCampaignsPanel';
-import { AdminSystemLogsPanel } from './AdminSystemLogsPanel';
 import { AdminUsersAccessPanel } from './AdminUsersAccessPanel';
 import { BrandMark } from './BrandMark';
 import { EventTicketEditorModal } from './EventTicketEditorModal';
@@ -68,16 +54,12 @@ import { PriceChangeTag } from './PriceChangeTag';
 interface AdminDashboardViewProps {
   adminUser: AuthUser;
   adminToken: string;
-  theme: 'light' | 'dark';
-  onToggleTheme: () => void;
   events: TicketEvent[];
   orders: OrderRecord[];
   tickets: IssuedTicket[];
-  checkInLogs: CheckInLog[];
   resaleListings: ResaleListing[];
   escrowEntries: SellerEscrowEntry[];
   campaigns: PromoCampaign[];
-  siteContent: SiteContentMap;
   onCreateEvent: (event: TicketEvent) => void;
   onUpdateEvent: (event: TicketEvent) => void;
   onToggleFeaturedEvent: (eventId: string) => void;
@@ -87,9 +69,10 @@ interface AdminDashboardViewProps {
   onRemoveListing: (listingId: string) => void;
   onReleaseEscrow: (entryId: string) => void;
   onWithdrawEscrow: (entryId: string) => void;
-  onCampaignsChanged: () => void;
-  onNotificationsChanged: () => void;
-  onSiteContentUpdated: (next: SiteContentMap) => void;
+  onCreateCampaign: (campaign: PromoCampaign) => void;
+  onUpdateCampaign: (campaign: PromoCampaign) => void;
+  onToggleCampaign: (campaignId: string) => void;
+  onDeleteCampaign: (campaignId: string) => void;
   onShowcaseChanged: () => void;
   onLogoutAdmin: () => void;
   onBackToStore: () => void;
@@ -97,113 +80,64 @@ interface AdminDashboardViewProps {
 
 type AdminSection =
   | 'overview'
-  | 'analytics'
   | 'events'
-  | 'transactions'
-  | 'resales'
   | 'campaigns'
-  | 'notifications'
-  | 'cms'
   | 'partners'
   | 'users'
-  | 'logs'
+  | 'transactions'
+  | 'resales'
   | 'settings';
 
-interface NavItemDef {
+const ADMIN_NAV: Array<{
   id: AdminSection;
   label: string;
   icon: typeof LayoutDashboard;
-  group: 'Principal' | 'Operações' | 'Crescimento & Conteúdo' | 'Segurança & Sistema';
   requiredPermission?: StaffPermission;
   anyPermissions?: StaffPermission[];
-}
-
-const ADMIN_NAV: NavItemDef[] = [
-  { id: 'overview', label: 'Dashboard', icon: LayoutDashboard, group: 'Principal' },
-  {
-    id: 'analytics',
-    label: 'Visitas & Tráfego',
-    icon: BarChart3,
-    group: 'Principal',
-    requiredPermission: 'view_analytics',
-  },
+}> = [
+  { id: 'overview', label: 'Visão Geral', icon: LayoutDashboard },
   {
     id: 'events',
-    label: 'Eventos & Bilhetes',
+    label: 'Eventos & Cartazes',
     icon: CalendarDays,
-    group: 'Operações',
     requiredPermission: 'manage_events',
   },
   {
-    id: 'transactions',
-    label: 'Transações MCX',
-    icon: Receipt,
-    group: 'Operações',
-    requiredPermission: 'view_transactions',
-  },
-  {
-    id: 'resales',
-    label: 'Revendas & Custódia',
-    icon: Repeat,
-    group: 'Operações',
-    requiredPermission: 'manage_resales',
-  },
-  {
     id: 'campaigns',
-    label: 'Anúncios, Popups & CTAs',
+    label: 'Banners, Flyers & Popups',
     icon: Megaphone,
-    group: 'Crescimento & Conteúdo',
     requiredPermission: 'manage_campaigns',
-  },
-  {
-    id: 'notifications',
-    label: 'Notificações',
-    icon: Bell,
-    group: 'Crescimento & Conteúdo',
-    requiredPermission: 'manage_notifications',
-  },
-  {
-    id: 'cms',
-    label: 'Editor de Textos (CMS)',
-    icon: FileText,
-    group: 'Crescimento & Conteúdo',
-    requiredPermission: 'manage_cms',
   },
   {
     id: 'partners',
     label: 'Parceiros & Depoimentos',
     icon: Handshake,
-    group: 'Crescimento & Conteúdo',
     requiredPermission: 'manage_partners',
   },
   {
     id: 'users',
     label: 'Utilizadores & Equipa',
     icon: Users,
-    group: 'Segurança & Sistema',
     requiredPermission: 'manage_users',
   },
   {
-    id: 'logs',
-    label: 'Logs & Eventos',
-    icon: ScrollText,
-    group: 'Segurança & Sistema',
-    requiredPermission: 'view_audit',
+    id: 'transactions',
+    label: 'Transações MCX',
+    icon: Receipt,
+    requiredPermission: 'view_transactions',
+  },
+  {
+    id: 'resales',
+    label: 'Revendas & Custódia',
+    icon: Repeat,
+    requiredPermission: 'manage_resales',
   },
   {
     id: 'settings',
     label: 'Cupões & Config. EMIS',
     icon: Settings,
-    group: 'Segurança & Sistema',
     anyPermissions: ['manage_coupons', 'manage_settings'],
   },
-];
-
-const NAV_GROUPS: NavItemDef['group'][] = [
-  'Principal',
-  'Operações',
-  'Crescimento & Conteúdo',
-  'Segurança & Sistema',
 ];
 
 const CATEGORIES: EventCategory[] = [
@@ -225,16 +159,12 @@ const DEFAULT_COVER_BY_CATEGORY: Record<EventCategory, string> = {
 export function AdminDashboardView({
   adminUser,
   adminToken,
-  theme,
-  onToggleTheme,
   events,
   orders,
   tickets,
-  checkInLogs,
   resaleListings,
   escrowEntries,
   campaigns,
-  siteContent,
   onCreateEvent,
   onUpdateEvent,
   onToggleFeaturedEvent,
@@ -244,15 +174,15 @@ export function AdminDashboardView({
   onRemoveListing,
   onReleaseEscrow,
   onWithdrawEscrow,
-  onCampaignsChanged,
-  onNotificationsChanged,
-  onSiteContentUpdated,
+  onCreateCampaign,
+  onUpdateCampaign,
+  onToggleCampaign,
+  onDeleteCampaign,
   onShowcaseChanged,
   onLogoutAdmin,
   onBackToStore,
 }: AdminDashboardViewProps) {
   const [section, setSection] = useState<AdminSection>('overview');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -261,7 +191,7 @@ export function AdminDashboardView({
   // Filters
   const [txStatusFilter, setTxStatusFilter] = useState<string>('ALL');
 
-  // Create & Edit Event state
+  // Create & Edit Event modal/drawer state
   const [showCreateEvent, setShowCreateEvent] = useState(false);
   const [editingEvent, setEditingEvent] = useState<TicketEvent | null>(null);
   const [evtTitle, setEvtTitle] = useState('');
@@ -283,12 +213,12 @@ export function AdminDashboardView({
   const [entityInput, setEntityInput] = useState('00741');
   const [noticeInput, setNoticeInput] = useState('');
 
-  const showNotice = useCallback((msg: string) => {
+  const showNotice = (msg: string) => {
     setFeedback(msg);
     window.setTimeout(() => {
       setFeedback((curr) => (curr === msg ? null : curr));
-    }, 3200);
-  }, []);
+    }, 3000);
+  };
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -321,6 +251,57 @@ export function AdminDashboardView({
     loadOverview();
   }, [loadOverview]);
 
+  const metrics = useMemo(() => {
+    const totalCapacity = events.reduce(
+      (s, e) => s + e.tiers.reduce((ts, t) => ts + t.capacity, 0),
+      0
+    );
+    const totalSold = events.reduce(
+      (s, e) => s + e.tiers.reduce((ts, t) => ts + t.sold, 0),
+      0
+    );
+    const catalogRevenueKz = events.reduce(
+      (s, e) => s + e.tiers.reduce((ts, t) => ts + t.sold * t.priceKz, 0),
+      0
+    );
+    const serverTxTotalKz = (overview?.transactions || [])
+      .filter((t) => t.status === 'AUTHORIZED')
+      .reduce((s, t) => s + t.amountKz, 0);
+    const sessionOrderTotalKz = orders.reduce((s, o) => s + o.totalKz, 0);
+    const checkedInCount = tickets.filter((t) => t.checkedIn).length;
+    const occupancyPct =
+      totalCapacity > 0 ? Math.round((totalSold / totalCapacity) * 100) : 0;
+
+    return {
+      totalCapacity,
+      totalSold,
+      catalogRevenueKz,
+      liveVolumeKz: Math.max(serverTxTotalKz, sessionOrderTotalKz),
+      checkedInCount,
+      occupancyPct,
+    };
+  }, [events, overview, orders, tickets]);
+
+  const categoryBreakdown = useMemo(() => {
+    const map = new Map<EventCategory, { count: number; sold: number; revenueKz: number }>();
+    for (const cat of CATEGORIES) {
+      map.set(cat, { count: 0, sold: 0, revenueKz: 0 });
+    }
+    for (const evt of events) {
+      const entry = map.get(evt.category) || { count: 0, sold: 0, revenueKz: 0 };
+      entry.count += 1;
+      entry.sold += evt.tiers.reduce((s, t) => s + t.sold, 0);
+      entry.revenueKz += evt.tiers.reduce((s, t) => s + t.sold * t.priceKz, 0);
+      map.set(evt.category, entry);
+    }
+    const maxRev = Math.max(1, ...Array.from(map.values()).map((v) => v.revenueKz));
+    return Array.from(map.entries()).map(([cat, stats]) => ({
+      cat,
+      ...stats,
+      pct: Math.round((stats.revenueKz / maxRev) * 100),
+    }));
+  }, [events]);
+
   // Effective actor role & permissions synced fresh from server
   const actorRole = overview?.actor?.role || adminUser.role;
   const actorId = overview?.actor?.id || adminUser.id;
@@ -349,6 +330,7 @@ export function AdminDashboardView({
     [can]
   );
 
+  // If a staff member's permission for the currently open tab is revoked on refresh, bounce cleanly to overview
   useEffect(() => {
     if (!visibleNav.some((n) => n.id === section)) {
       setSection('overview');
@@ -357,61 +339,6 @@ export function AdminDashboardView({
 
   const isStaffWorkspace = actorRole === 'staff';
   const roleMeta = ROLE_META[actorRole] || ROLE_META.admin;
-
-  const metrics = useMemo(() => {
-    const totalCapacity = events.reduce(
-      (s, e) => s + e.tiers.reduce((ts, t) => ts + t.capacity, 0),
-      0
-    );
-    const totalSold = events.reduce(
-      (s, e) => s + e.tiers.reduce((ts, t) => ts + t.sold, 0),
-      0
-    );
-    const catalogRevenueKz = events.reduce(
-      (s, e) => s + e.tiers.reduce((ts, t) => ts + t.sold * t.priceKz, 0),
-      0
-    );
-    const serverTxTotalKz = (overview?.transactions || [])
-      .filter((t) => t.status === 'AUTHORIZED')
-      .reduce((s, t) => s + t.amountKz, 0);
-    const sessionOrderTotalKz = orders.reduce((s, o) => s + o.totalKz, 0);
-    const checkedInCount = tickets.filter((t) => t.checkedIn).length;
-    const occupancyPct =
-      totalCapacity > 0 ? Math.round((totalSold / totalCapacity) * 100) : 0;
-    const restrictedUsersCount = (overview?.users || []).filter(
-      (u) => u.status !== 'ACTIVE'
-    ).length;
-
-    return {
-      totalCapacity,
-      totalSold,
-      catalogRevenueKz,
-      liveVolumeKz: Math.max(serverTxTotalKz, sessionOrderTotalKz),
-      checkedInCount,
-      occupancyPct,
-      restrictedUsersCount,
-    };
-  }, [events, overview, orders, tickets]);
-
-  const categoryBreakdown = useMemo(() => {
-    const map = new Map<EventCategory, { count: number; sold: number; revenueKz: number }>();
-    for (const cat of CATEGORIES) {
-      map.set(cat, { count: 0, sold: 0, revenueKz: 0 });
-    }
-    for (const evt of events) {
-      const entry = map.get(evt.category) || { count: 0, sold: 0, revenueKz: 0 };
-      entry.count += 1;
-      entry.sold += evt.tiers.reduce((s, t) => s + t.sold, 0);
-      entry.revenueKz += evt.tiers.reduce((s, t) => s + t.sold * t.priceKz, 0);
-      map.set(evt.category, entry);
-    }
-    const maxRev = Math.max(1, ...Array.from(map.values()).map((v) => v.revenueKz));
-    return Array.from(map.entries()).map(([cat, stats]) => ({
-      cat,
-      ...stats,
-      pct: Math.round((stats.revenueKz / maxRev) * 100),
-    }));
-  }, [events]);
 
   const combinedTransactions = useMemo(() => {
     const serverList = overview?.transactions || [];
@@ -553,7 +480,7 @@ export function AdminDashboardView({
       category: evtCategory,
       dateLabel: formattedDate,
       isoDate: evtDate,
-      timeLabel: evtTime.trim() || '19h00 — 01h00',
+      timeLabel: evtTime.trim() || '19h00 — 23h00',
       doorsOpen: '1 hora antes',
       venue: evtVenue.trim(),
       city: evtCity.trim() || 'Luanda',
@@ -577,10 +504,6 @@ export function AdminDashboardView({
           priceKz: price,
           capacity: cap,
           sold: 0,
-          quantidade_total: cap,
-          quantidade_vendida: 0,
-          quantidade_reservada: 0,
-          status: 'ATIVO',
           perks: ['Bilhete digital realiza.ao', 'Acesso rápido na portaria'],
         },
         {
@@ -590,10 +513,6 @@ export function AdminDashboardView({
           priceKz: Math.round(price * 2),
           capacity: Math.max(20, Math.round(cap * 0.25)),
           sold: 0,
-          quantidade_total: Math.max(20, Math.round(cap * 0.25)),
-          quantidade_vendida: 0,
-          quantidade_reservada: 0,
-          status: 'ATIVO',
           perks: ['Acesso VIP prioritário', 'Área reservada'],
         },
       ],
@@ -642,234 +561,158 @@ export function AdminDashboardView({
     URL.revokeObjectURL(url);
   };
 
-  const activeNavItem = ADMIN_NAV.find((item) => item.id === section) || ADMIN_NAV[0];
-  const resolvedCampaigns = overview?.campaigns || campaigns;
-  const resolvedSiteContent = overview?.siteContent || siteContent;
-
-  const dailyVisits = overview?.analytics?.dailySeries || [];
-  const maxMiniVisits = Math.max(1, ...dailyVisits.map((d) => d.visits));
+  const activeNavLabel =
+    ADMIN_NAV.find((item) => item.id === section)?.label || 'Visão Geral';
 
   const inputCls =
     'w-full px-3.5 h-10 rounded-xl border border-[#DCEBF6] dark:border-[#282D3A] bg-[#F7FBFE] dark:bg-[#0A0A0C] text-sm text-[#0A0A0C] dark:text-white focus:outline-none focus:bg-white dark:focus:bg-[#11131B] focus:border-[#FF5A00]';
 
-  const selectSection = (next: AdminSection) => {
-    setSection(next);
-    setSidebarOpen(false);
-    window.scrollTo({ top: 0 });
-  };
-
-  const renderSidebarContent = () => (
-    <div className="flex flex-col h-full bg-[#0A0A0C] text-white border-r border-white/10">
-      {/* Sidebar Brand Header */}
-      <div className="h-16 px-4 flex items-center justify-between border-b border-white/10 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <BrandMark className="w-8 h-8 shrink-0" />
-          <div className="min-w-0">
-            <p className="font-display text-sm font-extrabold tracking-tight text-white truncate">
-              realiza<span className="text-[#89CFF0]">.ao</span>
+  return (
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      {/* Top Bar: Role-Aware Workspace Header (Master Admin, System Admin, or Scoped Staff Panel) */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-[#E8EDF2] dark:border-[#232734]">
+        <div className="flex items-center gap-3.5">
+          <BrandMark className="w-11 h-11 shrink-0" />
+          <div>
+            <p className="text-xs font-mono font-medium text-[#0284C7] dark:text-[#89CFF0]">
+              realiza.ao / {isStaffWorkspace ? 'Painel do Funcionário' : 'Painel Admin'} /{' '}
+              {activeNavLabel}
             </p>
-            <p className="font-mono text-[10px] uppercase tracking-wider text-[#FF5A00] truncate">
-              {isStaffWorkspace ? 'Painel Equipa' : 'Consola Admin'}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setSidebarOpen(false)}
-          aria-label="Fechar menu lateral"
-          className="lg:hidden w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-white/80"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Grouped Left Navigation */}
-      <nav
-        aria-label="Menu lateral administrativo"
-        className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
-      >
-        {NAV_GROUPS.map((group) => {
-          const items = visibleNav.filter((item) => item.group === group);
-          if (items.length === 0) return null;
-          return (
-            <div key={group} className="space-y-1">
-              <p className="px-3 text-[10px] font-mono font-semibold uppercase tracking-wider text-white/40">
-                {group}
-              </p>
-              {items.map((item) => {
-                const Icon = item.icon;
-                const active = section === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => selectSection(item.id)}
-                    className={`w-full flex items-center gap-2.5 px-3 h-9 rounded-xl text-[13px] font-medium transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-[#FF5A00] text-white font-semibold shadow-[0_4px_14px_rgba(255,90,0,0.35)]'
-                        : 'text-white/75 hover:bg-white/8 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })}
-      </nav>
-
-      {/* Operator Card + Footer Controls */}
-      <div className="p-3 border-t border-white/10 space-y-2.5 shrink-0 bg-[#0E1016]">
-        <div className="rounded-xl bg-white/5 border border-white/10 p-3 space-y-1.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] text-[#89CFF0] uppercase tracking-wider">
-              {roleMeta.shortLabel} · L{roleMeta.level}
-            </span>
-            <ShieldCheck className="w-3.5 h-3.5 text-[#FF5A00] shrink-0" />
-          </div>
-          <p className="font-semibold text-white truncate">{adminUser.name}</p>
-          <p className="text-[11px] text-white/55 truncate">{adminUser.email}</p>
-          {actorDepartment && (
-            <p className="text-[11px] text-[#89CFF0] flex items-center gap-1.5 truncate">
-              <Briefcase className="w-3 h-3 shrink-0" />
-              <span className="truncate">{actorDepartment}</span>
-            </p>
-          )}
-          <div className="pt-1.5 mt-1 border-t border-white/10 flex items-center justify-between text-[10px] text-white/60 font-mono tabular-nums">
-            <span>Módulos: {effectivePermissions.length}/{PERMISSION_CATALOG.length}</span>
-            <span className="text-[#FF5A00]">
-              {overview?.settings.mcxMode === 'live' ? 'EMIS LIVE' : 'SANDBOX'}
-            </span>
+            <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#0A0A0C] dark:text-white">
+              {actorRole === 'super_admin'
+                ? 'Consola Administrativa Master'
+                : actorRole === 'admin'
+                  ? 'Consola Administrativa realiza.ao'
+                  : `Painel Operacional · ${actorDepartment || 'Equipa realiza.ao'}`}
+            </h1>
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={onToggleTheme}
-            title={theme === 'dark' ? 'Modo claro' : 'Modo escuro'}
-            className="h-8 rounded-lg bg-white/8 hover:bg-white/15 flex items-center justify-center text-white/85"
+            onClick={loadOverview}
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl border border-[#E2E8F0] dark:border-[#2A2E38] bg-white dark:bg-[#13161E] text-xs font-semibold text-[#0A0A0C] dark:text-white hover:border-[#89CFF0] whitespace-nowrap"
           >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Actualizar</span>
           </button>
+          {can('view_transactions') && (
+            <button
+              type="button"
+              onClick={handleExportTransactionsCsv}
+              className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl border border-[#E2E8F0] dark:border-[#2A2E38] bg-white dark:bg-[#13161E] text-xs font-semibold text-[#0A0A0C] dark:text-white hover:border-[#89CFF0] whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#89CFF0]" />
+              <span>Exportar CSV</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onBackToStore}
-            title="Abrir Loja Pública"
-            className="h-8 rounded-lg bg-white/8 hover:bg-white/15 flex items-center justify-center gap-1 text-[11px] font-semibold text-white/85"
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl border border-[#E2E8F0] dark:border-[#2A2E38] bg-white dark:bg-[#13161E] text-xs font-semibold text-[#475569] dark:text-[#CBD5E1] hover:text-[#0A0A0C] dark:hover:text-white whitespace-nowrap"
           >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Loja</span>
+            <span>Ver Loja</span>
           </button>
           <button
             type="button"
             onClick={onLogoutAdmin}
-            title="Terminar Sessão"
-            className="h-8 rounded-lg bg-[#FF5A00]/20 hover:bg-[#FF5A00] text-[#FF8A4C] hover:text-white flex items-center justify-center gap-1 text-[11px] font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#0A0A0C] dark:bg-[#FF5A00] text-white text-xs font-semibold hover:bg-[#FF5A00] dark:hover:bg-[#E04E00] transition-colors whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Sair</span>
+            <span>Terminar Sessão</span>
           </button>
         </div>
       </div>
-    </div>
-  );
 
-  return (
-    <div className="min-h-screen bg-[#F5F7FA] dark:bg-[#0A0A0C] text-[#0A0A0C] dark:text-[#F8FAFC] flex">
-      {/* Desktop Fixed Left Sidebar */}
-      <aside className="hidden lg:block w-[264px] shrink-0 fixed inset-y-0 left-0 z-30">
-        {renderSidebarContent()}
-      </aside>
-
-      {/* Mobile Drawer Sidebar */}
-      {sidebarOpen && (
+      {/* Inline Feedback / Error Strip */}
+      {feedback && (
         <div
-          className="lg:hidden fixed inset-0 z-50 flex bg-black/65 backdrop-blur-[2px]"
-          onClick={() => setSidebarOpen(false)}
+          role="status"
+          className="flex items-center gap-2 rounded-xl bg-[#F0FDF4] dark:bg-[#0D2818] border border-[#BBF7D0] dark:border-[#166534] px-4 py-2.5 text-xs font-semibold text-[#15803D] dark:text-[#4ADE80]"
         >
-          <aside
-            className="w-[272px] max-w-[85vw] h-full"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {renderSidebarContent()}
-          </aside>
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{feedback}</span>
+        </div>
+      )}
+      {apiError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl bg-[#FEF2F2] dark:bg-[#2A1215] border border-[#FECACA] dark:border-[#5C1D24] px-4 py-2.5 text-xs font-semibold text-[#DC2626] dark:text-[#F87171]"
+        >
+          <ShieldAlert className="w-4 h-4 shrink-0" />
+          <span>{apiError}</span>
         </div>
       )}
 
-      {/* Right Main Area */}
-      <div className="flex-1 lg:pl-[264px] min-w-0 flex flex-col min-h-screen">
-        {/* Clean Context Top Bar */}
-        <header className="sticky top-0 z-20 h-16 bg-white/95 dark:bg-[#0E1016]/95 backdrop-blur-md border-b border-[#E5EAF0] dark:border-[#1E222E] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Abrir menu lateral"
-              className="lg:hidden w-9 h-9 rounded-xl border border-[#E2E8F0] dark:border-[#2A2E38] flex items-center justify-center text-[#0A0A0C] dark:text-white shrink-0"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-            <div className="min-w-0">
-              <p className="font-mono text-[11px] text-[#0284C7] dark:text-[#89CFF0] truncate">
-                {activeNavItem.group} / {activeNavItem.label}
+      {/* Workspace Split: Sidebar + Main Canvas */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-7">
+        {/* Sidebar */}
+        <aside className="lg:col-span-3 space-y-4">
+          <nav
+            aria-label="Navegação do painel operacional"
+            className="flex lg:flex-col gap-1 overflow-x-auto pb-1 lg:pb-0"
+          >
+            {visibleNav.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSection(item.id)}
+                  className={`inline-flex items-center gap-2.5 px-3.5 h-10 rounded-xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#FF5A00] text-white font-semibold shadow-[0_4px_14px_rgba(255,90,0,0.3)]'
+                      : 'text-[#475569] dark:text-[#94A3B8] hover:bg-[#EFF8FE] dark:hover:bg-[#161922] hover:text-[#0A0A0C] dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Operator Security Card */}
+          <div className="hidden lg:block rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-[#0A0A0C] text-white p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-mono text-[10px] text-[#89CFF0] tracking-wider uppercase">
+                {roleMeta.shortLabel} · NÍVEL {roleMeta.level}
               </p>
-              <h1 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[#0A0A0C] dark:text-white truncate">
-                {activeNavItem.label}
-              </h1>
+              <ShieldCheck className="w-4 h-4 text-[#FF5A00] shrink-0" />
             </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={loadOverview}
-              className="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-[#E2E8F0] dark:border-[#2A2E38] bg-white dark:bg-[#13161E] text-xs font-semibold text-[#0A0A0C] dark:text-white hover:border-[#89CFF0] whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Sincronizar</span>
-            </button>
-            {can('view_transactions') && (
-              <button
-                type="button"
-                onClick={handleExportTransactionsCsv}
-                className="hidden md:inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-[#E2E8F0] dark:border-[#2A2E38] bg-white dark:bg-[#13161E] text-xs font-semibold text-[#0A0A0C] dark:text-white hover:border-[#89CFF0] whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#89CFF0]" />
-                <span>CSV MCX</span>
-              </button>
+            <p className="font-semibold truncate">{adminUser.name}</p>
+            <p className="text-white/65 truncate">{adminUser.email}</p>
+            {actorDepartment && (
+              <p className="text-[11px] text-[#89CFF0] flex items-center gap-1.5">
+                <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{actorDepartment}</span>
+              </p>
             )}
+            <div className="pt-2 border-t border-white/10 space-y-1.5 text-[11px] text-white/75 tabular-nums">
+              <div className="flex items-center justify-between">
+                <span>Módulos liberados</span>
+                <span className="font-mono font-semibold text-white">
+                  {effectivePermissions.length} / {PERMISSION_CATALOG.length}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Modo EMIS</span>
+                <span className="font-mono font-semibold text-[#FF5A00]">
+                  {overview?.settings.mcxMode === 'live' ? 'PRODUÇÃO' : 'SANDBOX'}
+                </span>
+              </div>
+            </div>
           </div>
-        </header>
+        </aside>
 
-        {/* Main Workspace Viewport */}
-        <div className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto space-y-6">
-          {/* Feedback / Error Strip */}
-          {feedback && (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-xl bg-[#F0FDF4] dark:bg-[#0D2818] border border-[#BBF7D0] dark:border-[#166534] px-4 py-2.5 text-xs font-semibold text-[#15803D] dark:text-[#4ADE80]"
-            >
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{feedback}</span>
-            </div>
-          )}
-          {apiError && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl bg-[#FEF2F2] dark:bg-[#2A1215] border border-[#FECACA] dark:border-[#5C1D24] px-4 py-2.5 text-xs font-semibold text-[#DC2626] dark:text-[#F87171]"
-            >
-              <ShieldAlert className="w-4 h-4 shrink-0" />
-              <span>{apiError}</span>
-            </div>
-          )}
-
-          {/* 1. EXECUTIVE DASHBOARD OVERVIEW */}
+        {/* Main Content Viewport */}
+        <div className="lg:col-span-9 space-y-6 min-w-0">
+          {/* 1. OVERVIEW */}
           {section === 'overview' && (
             <div className="space-y-6">
-              {/* 4 KPI Cards */}
+              {/* 4-Column KPI Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="rounded-xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-4 space-y-1">
                   <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
@@ -879,11 +722,11 @@ export function AdminDashboardView({
                     {formatKz(metrics.catalogRevenueKz)}
                   </p>
                   <p className="text-xs text-[#64748B] dark:text-[#94A3B8] tabular-nums">
-                    {events.length} eventos · {metrics.totalSold} bilhetes
+                    {events.length} eventos em cartaz
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-[#CFE7F7] dark:border-[#89CFF0]/30 bg-[#EFF8FE]/70 dark:bg-[#13161E] p-4 space-y-1">
+                <div className="rounded-xl border border-[#CFE7F7] dark:border-[#89CFF0]/30 bg-[#EFF8FE] dark:bg-[#13161E] p-4 space-y-1">
                   <p className="text-xs text-[#0369A1] dark:text-[#89CFF0]">
                     Liquidado Multicaixa Express
                   </p>
@@ -897,14 +740,13 @@ export function AdminDashboardView({
 
                 <div className="rounded-xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-4 space-y-1">
                   <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-                    Visitas (7d) & Contas
+                    Utilizadores registados
                   </p>
                   <p className="font-mono text-2xl font-bold text-[#0A0A0C] dark:text-white tabular-nums">
-                    {(overview?.analytics?.visitsLast7Days ?? 0).toLocaleString('pt-AO')}
+                    {overview?.users.length ?? 0}
                   </p>
                   <p className="text-xs text-[#64748B] dark:text-[#94A3B8] tabular-nums">
-                    {overview?.users.length ?? 0} utilizadores ·{' '}
-                    {metrics.restrictedUsersCount} restritos
+                    {overview?.coupons.length ?? 0} cupões activos
                   </p>
                 </div>
 
@@ -921,70 +763,13 @@ export function AdminDashboardView({
                 </div>
               </div>
 
-              {/* Charts Row: Traffic 7d + Revenue by Category */}
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-                <div className="xl:col-span-6 rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h2 className="font-display text-sm font-bold text-[#0A0A0C] dark:text-white">
-                        Tráfego Diário (Últimos 7 Dias)
-                      </h2>
-                      <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                        {overview?.analytics?.visitsToday ?? 0} visitas hoje ·{' '}
-                        {overview?.analytics?.uniqueVisitors ?? 0} visitantes únicos
-                      </p>
-                    </div>
-                    {can('view_analytics') && (
-                      <button
-                        type="button"
-                        onClick={() => selectSection('analytics')}
-                        className="text-xs font-semibold text-[#FF5A00] hover:underline whitespace-nowrap"
-                      >
-                        Ver detalhe
-                      </button>
-                    )}
-                  </div>
-
-                  {dailyVisits.length === 0 ? (
-                    <div className="h-36 flex items-center justify-center text-xs text-[#64748B] dark:text-[#94A3B8]">
-                      Aguardando registos de visitas.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-7 gap-2 items-end h-36 pt-3">
-                      {dailyVisits.map((d) => {
-                        const h = Math.max(
-                          8,
-                          Math.round((d.visits / maxMiniVisits) * 100)
-                        );
-                        return (
-                          <div
-                            key={d.date}
-                            className="flex flex-col items-center justify-end h-full gap-1"
-                          >
-                            <span className="font-mono text-[10px] font-bold text-[#0A0A0C] dark:text-white tabular-nums">
-                              {d.visits}
-                            </span>
-                            <div className="w-full max-w-[28px] flex-1 flex items-end">
-                              <div
-                                style={{ height: `${h}%` }}
-                                className="w-full rounded-t-md bg-gradient-to-t from-[#FF5A00] to-[#FF8A4C]"
-                              />
-                            </div>
-                            <span className="font-mono text-[10px] text-[#64748B] dark:text-[#94A3B8]">
-                              {d.date.slice(8, 10)}/{d.date.slice(5, 7)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                <div className="xl:col-span-6 rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4">
-                  <h2 className="font-display text-sm font-bold text-[#0A0A0C] dark:text-white">
+              {/* Category Breakdown + Recent Audit Logs */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                <div className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4">
+                  <h2 className="font-display text-base font-bold text-[#0A0A0C] dark:text-white">
                     Receita por categoria de eventos
                   </h2>
-                  <div className="space-y-3">
+                  <div className="space-y-3.5">
                     {categoryBreakdown.map((item) => (
                       <div key={item.cat} className="space-y-1">
                         <div className="flex items-center justify-between text-xs tabular-nums">
@@ -1008,100 +793,83 @@ export function AdminDashboardView({
                     ))}
                   </div>
                 </div>
-              </div>
 
-              {/* Recent Audit / Staff Scope */}
-              <div className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-[#FF5A00]" />
-                    <h2 className="font-display text-sm font-bold text-[#0A0A0C] dark:text-white">
+                <div className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-base font-bold text-[#0A0A0C] dark:text-white">
                       {can('view_audit')
-                        ? 'Últimos eventos e logs de segurança'
-                        : 'Módulos autorizados no seu painel'}
+                        ? 'Registo de auditoria administrativa'
+                        : 'Permissões activas do seu painel'}
                     </h2>
+                    <Activity className="w-4 h-4 text-[#FF5A00]" />
                   </div>
-                  {can('view_audit') && (
-                    <button
-                      type="button"
-                      onClick={() => selectSection('logs')}
-                      className="text-xs font-semibold text-[#FF5A00] hover:underline whitespace-nowrap"
-                    >
-                      Abrir todos os logs
-                    </button>
+                  {can('view_audit') ? (
+                    (overview?.auditLogs.length || 0) === 0 ? (
+                      <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-4">
+                        Sem acções administrativas registadas ainda.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#E8EDF2] dark:divide-[#232734] max-h-[250px] overflow-y-auto">
+                        {overview!.auditLogs.slice(0, 10).map((log) => (
+                          <div
+                            key={log.id}
+                            className="py-2.5 flex items-start justify-between gap-3 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#0A0A0C] dark:text-white">
+                                {log.action}
+                              </p>
+                              <p className="text-[#64748B] dark:text-[#94A3B8] truncate">
+                                {log.target} · {log.actorEmail}
+                              </p>
+                            </div>
+                            <span className="font-mono text-[11px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap tabular-nums shrink-0">
+                              {formatDateTimePt(log.createdAt)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  ) : (
+                    <div className="space-y-2.5">
+                      <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+                        Este painel foi configurado exclusivamente para as funções atribuídas ao seu perfil de funcionário.
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {effectivePermissions.map((pid) => {
+                          const meta = PERMISSION_CATALOG.find((p) => p.id === pid);
+                          return (
+                            <div
+                              key={pid}
+                              className="rounded-xl border border-[#E2EAF0] dark:border-[#232734] bg-[#F8FAFC] dark:bg-[#0A0A0C] px-3 py-2 text-xs"
+                            >
+                              <p className="font-semibold text-[#0A0A0C] dark:text-white">
+                                {meta?.label || pid}
+                              </p>
+                              <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">
+                                {meta?.description}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                 </div>
-
-                {can('view_audit') ? (
-                  (overview?.auditLogs.length || 0) === 0 ? (
-                    <p className="text-xs text-[#64748B] dark:text-[#94A3B8] py-4">
-                      Sem acções administrativas registadas ainda.
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-[#E8EDF2] dark:divide-[#232734]">
-                      {overview!.auditLogs.slice(0, 8).map((log) => (
-                        <div
-                          key={log.id}
-                          className="py-2.5 flex items-start justify-between gap-3 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-mono font-semibold text-[#0A0A0C] dark:text-white">
-                              {log.action}
-                            </p>
-                            <p className="text-[#64748B] dark:text-[#94A3B8] truncate">
-                              {log.target} · {log.actorEmail}
-                            </p>
-                          </div>
-                          <span className="font-mono text-[11px] text-[#64748B] dark:text-[#94A3B8] whitespace-nowrap tabular-nums shrink-0">
-                            {formatDateTimePt(log.createdAt)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                    {effectivePermissions.map((pid) => {
-                      const meta = PERMISSION_CATALOG.find((p) => p.id === pid);
-                      return (
-                        <div
-                          key={pid}
-                          className="rounded-xl border border-[#E2EAF0] dark:border-[#232734] bg-[#F8FAFC] dark:bg-[#0A0A0C] px-3 py-2.5 text-xs"
-                        >
-                          <p className="font-semibold text-[#0A0A0C] dark:text-white">
-                            {meta?.label || pid}
-                          </p>
-                          <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] truncate">
-                            {meta?.description}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
             </div>
           )}
 
-          {/* 2. TRAFFIC & VISITS ANALYTICS */}
-          {section === 'analytics' && can('view_analytics') && (
-            <AdminAnalyticsPanel
-              analytics={overview?.analytics}
-              loading={loading}
-              onRefresh={loadOverview}
-            />
-          )}
-
-          {/* 3. EVENTS CRUD */}
+          {/* 2. EVENTS CRUD */}
           {section === 'events' && can('manage_events') && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-lg font-bold text-[#0A0A0C] dark:text-white">
-                    Gestão de Eventos e Bilhetes ({events.length})
+                    Gestão de Eventos e Cartazes ({events.length})
                   </h2>
                   <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-                    Publique eventos, edite lotes/stock/preços, destaque no slide principal ou remova eventos encerrados.
+                    Publique eventos, destaque no slide principal ou remova eventos encerrados.
                   </p>
                 </div>
                 <button
@@ -1383,47 +1151,31 @@ export function AdminDashboardView({
             </div>
           )}
 
-          {/* 4. PROMO CAMPAIGNS, POPUPS, ADS & CTAS */}
+          {/* 2B. BANNERS, FLYERS, POPUPS & PROMO CAMPAIGNS */}
           {section === 'campaigns' && can('manage_campaigns') && (
             <AdminPromoCampaignsPanel
-              adminToken={adminToken}
-              campaigns={resolvedCampaigns}
+              campaigns={campaigns}
               events={events}
-              onRefresh={loadOverview}
-              onCampaignsChanged={onCampaignsChanged}
-              onNotice={showNotice}
-              onError={setApiError}
-            />
-          )}
-
-          {/* 5. REAL NOTIFICATIONS CENTER */}
-          {section === 'notifications' && can('manage_notifications') && (
-            <AdminNotificationsPanel
-              adminToken={adminToken}
-              notifications={overview?.notifications || []}
-              users={overview?.users || []}
-              onRefresh={loadOverview}
-              onNotificationsChanged={onNotificationsChanged}
-              onNotice={showNotice}
-              onError={setApiError}
-            />
-          )}
-
-          {/* 6. LIVE SITE CONTENT (CMS TEXT EDITOR) */}
-          {section === 'cms' && can('manage_cms') && (
-            <AdminCmsEditorPanel
-              adminToken={adminToken}
-              siteContent={resolvedSiteContent}
-              onSiteContentUpdated={(next) => {
-                onSiteContentUpdated(next);
-                loadOverview();
+              onCreateCampaign={(c) => {
+                onCreateCampaign(c);
+                showNotice(`Peça "${c.title}" publicada nas telas seleccionadas.`);
               }}
-              onNotice={showNotice}
-              onError={setApiError}
+              onUpdateCampaign={(c) => {
+                onUpdateCampaign(c);
+                showNotice(`Campanha "${c.title}" actualizada.`);
+              }}
+              onToggleCampaign={(id) => {
+                onToggleCampaign(id);
+                showNotice('Estado da campanha actualizado.');
+              }}
+              onDeleteCampaign={(id) => {
+                onDeleteCampaign(id);
+                showNotice('Campanha removida.');
+              }}
             />
           )}
 
-          {/* 7. PARTNERS & TESTIMONIALS */}
+          {/* 2C. PARTNERS, SPONSORS, SUPPORTERS, CLIENT COMPANIES & TESTIMONIALS */}
           {section === 'partners' && can('manage_partners') && (
             <AdminPartnersTestimonialsPanel
               adminToken={adminToken}
@@ -1436,7 +1188,7 @@ export function AdminDashboardView({
             />
           )}
 
-          {/* 8. USERS, STAFF & ADMINS ACCESS + MODERATION */}
+          {/* 3. USERS, STAFF & ADMINS ACCESS MANAGEMENT (SERVER-BACKED RBAC) */}
           {section === 'users' && can('manage_users') && (
             <AdminUsersAccessPanel
               actorRole={actorRole}
@@ -1449,17 +1201,7 @@ export function AdminDashboardView({
             />
           )}
 
-          {/* 9. SYSTEM LOGS & SECURITY EVENTS */}
-          {section === 'logs' && can('view_audit') && (
-            <AdminSystemLogsPanel
-              auditLogs={overview?.auditLogs || []}
-              checkInLogs={checkInLogs}
-              loading={loading}
-              onRefresh={loadOverview}
-            />
-          )}
-
-          {/* 10. MCX TRANSACTIONS */}
+          {/* 4. MCX TRANSACTIONS */}
           {section === 'transactions' && can('view_transactions') && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1562,7 +1304,7 @@ export function AdminDashboardView({
             </div>
           )}
 
-          {/* 11. RESALES & ESCROW */}
+          {/* 5. RESALES & ESCROW */}
           {section === 'resales' && can('manage_resales') && (
             <div className="space-y-6">
               <div className="space-y-3">
@@ -1668,143 +1410,145 @@ export function AdminDashboardView({
             </div>
           )}
 
-          {/* 12. COUPONS & PLATFORM EMIS SETTINGS */}
+          {/* 6. COUPONS & PLATFORM EMIS SETTINGS */}
           {section === 'settings' && (can('manage_coupons') || can('manage_settings')) && (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+              {/* Coupons Manager */}
               {can('manage_coupons') && (
-                <div className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4">
-                  <div className="flex items-center gap-2">
-                    <Tag className="w-4 h-4 text-[#FF5A00]" />
-                    <h2 className="font-display text-base font-bold text-[#0A0A0C] dark:text-white">
-                      Cupões Promocionais Activos
-                    </h2>
-                  </div>
-
-                  <form onSubmit={handleCreateCoupon} className="flex gap-2">
-                    <input
-                      type="text"
-                      required
-                      value={couponCode}
-                      onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                      placeholder="EX.: REALIZA20"
-                      className={`${inputCls} font-mono uppercase`}
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={50}
-                      required
-                      value={couponPct}
-                      onChange={(e) => setCouponPct(e.target.value)}
-                      aria-label="Percentagem de desconto"
-                      className={`${inputCls} w-24 font-mono tabular-nums`}
-                    />
-                    <button
-                      type="submit"
-                      className="px-4 h-10 rounded-xl bg-[#FF5A00] hover:bg-[#E04E00] text-white text-xs font-bold shrink-0"
-                    >
-                      Criar
-                    </button>
-                  </form>
-
-                  <div className="divide-y divide-[#E8EDF2] dark:divide-[#232734]">
-                    {(overview?.coupons || []).map((c) => (
-                      <div
-                        key={c.code}
-                        className="py-2.5 flex items-center justify-between text-xs"
-                      >
-                        <div>
-                          <span className="font-mono font-bold text-[#0A0A0C] dark:text-[#89CFF0]">
-                            {c.code}
-                          </span>
-                          <span className="ml-2 text-[#FF5A00] font-semibold tabular-nums">
-                            -{Math.round(c.discountRate * 100)}% OFF
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCoupon(c.code)}
-                          className="text-[#94A3B8] hover:text-[#DC2626] font-semibold"
-                        >
-                          Remover
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {can('manage_settings') && (
-                <form
-                  onSubmit={handleSaveSettings}
-                  className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4"
-                >
+              <div className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4">
+                <div className="flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-[#FF5A00]" />
                   <h2 className="font-display text-base font-bold text-[#0A0A0C] dark:text-white">
-                    Parâmetros Multicaixa Express & Taxas
+                    Cupões Promocionais Activos
                   </h2>
+                </div>
 
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="adm-fee"
-                      className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]"
-                    >
-                      Taxa de serviço SafeTicket (%)
-                    </label>
-                    <input
-                      id="adm-fee"
-                      type="number"
-                      min={0}
-                      max={20}
-                      step={0.5}
-                      value={feePctInput}
-                      onChange={(e) => setFeePctInput(e.target.value)}
-                      className={`${inputCls} font-mono tabular-nums`}
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="adm-entity"
-                      className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]"
-                    >
-                      Entidade EMIS (5 dígitos)
-                    </label>
-                    <input
-                      id="adm-entity"
-                      type="text"
-                      pattern="\d{5}"
-                      maxLength={5}
-                      value={entityInput}
-                      onChange={(e) => setEntityInput(e.target.value)}
-                      className={`${inputCls} font-mono tabular-nums`}
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="adm-notice"
-                      className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]"
-                    >
-                      Aviso operacional (opcional)
-                    </label>
-                    <input
-                      id="adm-notice"
-                      type="text"
-                      maxLength={180}
-                      value={noticeInput}
-                      onChange={(e) => setNoticeInput(e.target.value)}
-                      placeholder="Ex.: Manutenção programada EMIS às 03h00"
-                      className={inputCls}
-                    />
-                  </div>
-
+                <form onSubmit={handleCreateCoupon} className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={couponCode}
+                    onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                    placeholder="EX.: REALIZA20"
+                    className={`${inputCls} font-mono uppercase`}
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    required
+                    value={couponPct}
+                    onChange={(e) => setCouponPct(e.target.value)}
+                    aria-label="Percentagem de desconto"
+                    className={`${inputCls} w-24 font-mono tabular-nums`}
+                  />
                   <button
                     type="submit"
-                    className="w-full h-10 rounded-xl bg-[#0A0A0C] dark:bg-[#FF5A00] hover:bg-[#FF5A00] dark:hover:bg-[#E04E00] text-white text-xs font-bold transition-colors"
+                    className="px-4 h-10 rounded-xl bg-[#FF5A00] hover:bg-[#E04E00] text-white text-xs font-bold shrink-0"
                   >
-                    Guardar parâmetros no servidor
+                    Criar
                   </button>
                 </form>
+
+                <div className="divide-y divide-[#E8EDF2] dark:divide-[#232734]">
+                  {(overview?.coupons || []).map((c) => (
+                    <div
+                      key={c.code}
+                      className="py-2.5 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <span className="font-mono font-bold text-[#0A0A0C] dark:text-[#89CFF0]">
+                          {c.code}
+                        </span>
+                        <span className="ml-2 text-[#FF5A00] font-semibold tabular-nums">
+                          -{Math.round(c.discountRate * 100)}% OFF
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCoupon(c.code)}
+                        className="text-[#94A3B8] hover:text-[#DC2626] font-semibold"
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              )}
+
+              {/* EMIS & Platform Settings */}
+              {can('manage_settings') && (
+              <form
+                onSubmit={handleSaveSettings}
+                className="rounded-2xl border border-[#E8EDF2] dark:border-[#232734] bg-white dark:bg-[#13161E] p-5 space-y-4"
+              >
+                <h2 className="font-display text-base font-bold text-[#0A0A0C] dark:text-white">
+                  Parâmetros Multicaixa Express & Taxas
+                </h2>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="adm-fee"
+                    className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]"
+                  >
+                    Taxa de serviço SafeTicket (%)
+                  </label>
+                  <input
+                    id="adm-fee"
+                    type="number"
+                    min={0}
+                    max={20}
+                    step={0.5}
+                    value={feePctInput}
+                    onChange={(e) => setFeePctInput(e.target.value)}
+                    className={`${inputCls} font-mono tabular-nums`}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="adm-entity"
+                    className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]"
+                  >
+                    Entidade EMIS (5 dígitos)
+                  </label>
+                  <input
+                    id="adm-entity"
+                    type="text"
+                    pattern="\d{5}"
+                    maxLength={5}
+                    value={entityInput}
+                    onChange={(e) => setEntityInput(e.target.value)}
+                    className={`${inputCls} font-mono tabular-nums`}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="adm-notice"
+                    className="block text-xs font-semibold text-[#334155] dark:text-[#CBD5E1]"
+                  >
+                    Aviso operacional (opcional)
+                  </label>
+                  <input
+                    id="adm-notice"
+                    type="text"
+                    maxLength={180}
+                    value={noticeInput}
+                    onChange={(e) => setNoticeInput(e.target.value)}
+                    placeholder="Ex.: Manutenção programada EMIS às 03h00"
+                    className={inputCls}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full h-10 rounded-xl bg-[#0A0A0C] dark:bg-[#FF5A00] hover:bg-[#FF5A00] dark:hover:bg-[#E04E00] text-white text-xs font-bold transition-colors"
+                >
+                  Guardar parâmetros no servidor
+                </button>
+              </form>
               )}
             </div>
           )}

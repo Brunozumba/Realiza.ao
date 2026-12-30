@@ -1,36 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  BellRing,
-  Download,
-  Flame,
-  ImagePlus,
-  Pencil,
-  Plus,
-  RefreshCw,
-  ScanLine,
-  Users,
-  X,
-} from 'lucide-react';
-import type {
-  AuthUser,
-  EventCategory,
-  EventCheckInStats,
-  EventSalesConfig,
-  IssuedTicket,
-  OrderRecord,
-  SoldOutAction,
-  TicketEvent,
-  WaitlistEntry,
-} from '../types';
-import { formatDateTimePt, formatKz } from '../utils/format';
+import { useMemo, useState } from 'react';
+import { Download, ImagePlus, Pencil, Plus, X } from 'lucide-react';
+import type { EventCategory, IssuedTicket, OrderRecord, TicketEvent } from '../types';
+import { formatKz } from '../utils/format';
 import { getEventPriceTrend, readImageFileAsDataUrl } from '../utils/media';
-import {
-  DEFAULT_EVENT_SALES_CONFIG,
-  formatScarcityMessage,
-  getTierStock,
-  isTierInScarcity,
-  resolveEventSalesConfig,
-} from '../utils/ticketing';
 import { EventTicketEditorModal } from './EventTicketEditorModal';
 import { PriceChangeTag } from './PriceChangeTag';
 
@@ -38,12 +10,9 @@ interface OrganizerDashboardViewProps {
   events: TicketEvent[];
   orders: OrderRecord[];
   tickets: IssuedTicket[];
-  currentUser?: AuthUser | null;
-  authToken?: string | null;
   onCreateEvent: (event: TicketEvent) => void;
   onUpdateEvent: (event: TicketEvent) => void;
   onSelectEvent: (event: TicketEvent) => void;
-  onOpenScanner?: (eventId: string) => void;
 }
 
 const CATEGORIES: EventCategory[] = [
@@ -66,68 +35,12 @@ export function OrganizerDashboardView({
   events,
   orders,
   tickets,
-  currentUser,
-  authToken,
   onCreateEvent,
   onUpdateEvent,
   onSelectEvent,
-  onOpenScanner,
 }: OrganizerDashboardViewProps) {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingEvent, setEditingEvent] = useState<TicketEvent | null>(null);
-
-  // Real-time check-in stats panel state
-  const [statsEventId, setStatsEventId] = useState<string>(() => events[0]?.id || '');
-  const [liveStats, setLiveStats] = useState<EventCheckInStats | null>(null);
-  const [loadingStats, setLoadingStats] = useState(false);
-  const [showWaitlist, setShowWaitlist] = useState(false);
-  const [waitlistEntries, setWaitlistEntries] = useState<WaitlistEntry[]>([]);
-
-  useEffect(() => {
-    if (!statsEventId && events.length > 0) {
-      setStatsEventId(events[0].id);
-    }
-  }, [events, statsEventId]);
-
-  const fetchEventStats = useCallback(async () => {
-    if (!statsEventId || !authToken) return;
-    setLoadingStats(true);
-    try {
-      const res = await fetch(
-        `/api/events/${encodeURIComponent(statsEventId)}/checkin-stats`,
-        {
-          headers: { Authorization: `Bearer ${authToken}` },
-        }
-      );
-      if (res.ok) {
-        const data = (await res.json()) as EventCheckInStats;
-        setLiveStats(data);
-      }
-    } catch {
-      // keep previous snapshot
-    } finally {
-      setLoadingStats(false);
-    }
-  }, [statsEventId, authToken]);
-
-  useEffect(() => {
-    fetchEventStats();
-    if (!authToken || !statsEventId) return;
-    const timer = window.setInterval(fetchEventStats, 6000);
-    return () => window.clearInterval(timer);
-  }, [fetchEventStats, authToken, statsEventId]);
-
-  useEffect(() => {
-    if (!showWaitlist || !statsEventId || !authToken) return;
-    fetch(`/api/events/${encodeURIComponent(statsEventId)}/waitlist`, {
-      headers: { Authorization: `Bearer ${authToken}` },
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { entries?: WaitlistEntry[] } | null) => {
-        if (data?.entries) setWaitlistEntries(data.entries);
-      })
-      .catch(() => {});
-  }, [showWaitlist, statsEventId, authToken]);
 
   // Create event form state
   const [title, setTitle] = useState('');
@@ -137,7 +50,7 @@ export function OrganizerDashboardView({
   const [venue, setVenue] = useState('');
   const [dateIso, setDateIso] = useState('2027-02-14');
   const [timeLabel, setTimeLabel] = useState('19h00 — 23h30');
-  const [organizerName, setOrganizerName] = useState(currentUser?.name || '');
+  const [organizerName, setOrganizerName] = useState('');
   const [tier1Name, setTier1Name] = useState('Bilhete Geral');
   const [tier1Price, setTier1Price] = useState('10000');
   const [tier1Cap, setTier1Cap] = useState('200');
@@ -148,9 +61,6 @@ export function OrganizerDashboardView({
   const [tier2BannerUrl, setTier2BannerUrl] = useState('');
   const [customImageUrl, setCustomImageUrl] = useState<string>('');
   const [customBannerUrl, setCustomBannerUrl] = useState<string>('');
-  const [salesConfig, setSalesConfig] = useState<EventSalesConfig>(() => ({
-    ...DEFAULT_EVENT_SALES_CONFIG,
-  }));
   const [formError, setFormError] = useState<string | null>(null);
 
   const handleSafeImageUpload = async (
@@ -255,8 +165,8 @@ export function OrganizerDashboardView({
       setFormError('Preencha o título do evento e o local de realização.');
       return;
     }
-    if (!Number.isFinite(price1) || price1 < 500 || !Number.isInteger(cap1) || cap1 < 1) {
-      setFormError('Indique um preço (mínimo 500 Kz) e lotação válida (mínimo 1) para o lote principal.');
+    if (!Number.isFinite(price1) || price1 < 500 || !Number.isInteger(cap1) || cap1 < 10) {
+      setFormError('Indique um preço (mínimo 500 Kz) e lotação válida para o lote principal.');
       return;
     }
 
@@ -273,20 +183,16 @@ export function OrganizerDashboardView({
       {
         id: `${id}-t1`,
         name: tier1Name.trim() || 'Bilhete Geral',
-        description: 'Acesso geral ao recinto do evento com entrada por código QR único.',
+        description: 'Acesso geral ao recinto do evento com entrada por código QR.',
         priceKz: Math.round(price1),
         capacity: cap1,
         sold: 0,
-        quantidade_total: cap1,
-        quantidade_vendida: 0,
-        quantidade_reservada: 0,
-        status: 'ATIVO' as const,
         ticketBannerUrl: tier1BannerUrl || undefined,
         perks: ['Bilhete digital realiza.ao', 'Pagamento Multicaixa Express'],
       },
     ];
 
-    if (tier2Name.trim() && Number.isFinite(price2) && price2 >= 500 && cap2 >= 1) {
+    if (tier2Name.trim() && Number.isFinite(price2) && price2 >= 500 && cap2 >= 5) {
       tiers.push({
         id: `${id}-t2`,
         name: tier2Name.trim(),
@@ -294,10 +200,6 @@ export function OrganizerDashboardView({
         priceKz: Math.round(price2),
         capacity: Math.round(cap2),
         sold: 0,
-        quantidade_total: Math.round(cap2),
-        quantidade_vendida: 0,
-        quantidade_reservada: 0,
-        status: 'ATIVO' as const,
         ticketBannerUrl: tier2BannerUrl || undefined,
         perks: ['Entrada prioritária', 'Área reservada'],
       });
@@ -320,8 +222,7 @@ export function OrganizerDashboardView({
       doorsOpen: '1 hora antes',
       venue: venue.trim(),
       city: city.trim() || 'Luanda',
-      organizer: organizerName.trim() || currentUser?.name || 'Organização Parceira',
-      ownerUserId: currentUser?.id,
+      organizer: organizerName.trim() || 'Organização Parceira',
       imageUrl: customImageUrl || DEFAULT_COVER_BY_CATEGORY[category],
       bannerUrl: customBannerUrl || undefined,
       ageRating: '+16 anos',
@@ -329,34 +230,22 @@ export function OrganizerDashboardView({
         subtitle.trim() ||
         'Bilhetes digitais oficiais emitidos imediatamente após confirmação Multicaixa Express.',
       highlights: [
-        'Emissão instantânea de QR Code único anti-clonagem',
+        'Emissão instantânea de QR Code assinado',
         'Controlo de entrada digital sem filas',
         'Pagamento directo por Multicaixa Express ou Referência EMIS',
       ],
-      salesConfig: {
-        ...salesConfig,
-        limite_alerta_escassez: Math.max(
-          1,
-          Math.round(Number(salesConfig.limite_alerta_escassez) || 10)
-        ),
-        texto_cta_escassez:
-          salesConfig.texto_cta_escassez.trim() ||
-          DEFAULT_EVENT_SALES_CONFIG.texto_cta_escassez,
-      },
       tiers,
     };
 
     onCreateEvent(newEvent);
-    setStatsEventId(newEvent.id);
     setTitle('');
     setSubtitle('');
     setVenue('');
-    setOrganizerName(currentUser?.name || '');
+    setOrganizerName('');
     setCustomImageUrl('');
     setCustomBannerUrl('');
     setTier1BannerUrl('');
     setTier2BannerUrl('');
-    setSalesConfig({ ...DEFAULT_EVENT_SALES_CONFIG });
     setShowCreateForm(false);
   };
 
@@ -674,7 +563,7 @@ export function OrganizerDashboardView({
                 />
                 <input
                   type="number"
-                  min={1}
+                  min={10}
                   value={tier1Cap}
                   onChange={(e) => setTier1Cap(e.target.value)}
                   placeholder="Lotação"
@@ -734,7 +623,7 @@ export function OrganizerDashboardView({
                 />
                 <input
                   type="number"
-                  min={1}
+                  min={5}
                   value={tier2Cap}
                   onChange={(e) => setTier2Cap(e.target.value)}
                   placeholder="Lotação"
@@ -767,150 +656,6 @@ export function OrganizerDashboardView({
                     >
                       Remover
                     </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Module 4: Configurações de Venda e Alertas */}
-          <div className="pt-4 border-t border-[#E6F1F8] dark:border-[#242834] space-y-4">
-            <div className="flex items-start gap-2.5">
-              <BellRing className="w-4 h-4 text-[#FF5A00] shrink-0 mt-0.5" />
-              <div>
-                <h3 className="text-sm font-semibold text-[#0A0A0C] dark:text-[#F8FAFC]">
-                  Configurações de Venda e Alertas
-                </h3>
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-                  Configure os gatilhos dinâmicos de escassez e o comportamento da página quando o evento esgotar.
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-[#E6F1F8] dark:border-[#242834] bg-[#F8FAFC] dark:bg-[#0E1016] p-4 space-y-3.5">
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
-                <div className="md:col-span-5 space-y-1.5">
-                  <label className="block text-xs font-medium text-[#334155] dark:text-[#CBD5E1]">
-                    Limite de alerta de escassez
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      max={salesConfig.scarcityUnit === 'percent' ? 95 : 5000}
-                      value={salesConfig.limite_alerta_escassez}
-                      onChange={(e) =>
-                        setSalesConfig((prev) => ({
-                          ...prev,
-                          limite_alerta_escassez: Math.max(1, Number(e.target.value) || 1),
-                        }))
-                      }
-                      className={`${inputCls} font-mono tabular-nums`}
-                    />
-                    <select
-                      value={salesConfig.scarcityUnit}
-                      onChange={(e) =>
-                        setSalesConfig((prev) => ({
-                          ...prev,
-                          scarcityUnit:
-                            e.target.value === 'percent' ? 'percent' : 'units',
-                        }))
-                      }
-                      aria-label="Unidade do limite de escassez"
-                      className="px-3 min-h-[42px] rounded-xl border border-[#DCEBF6] dark:border-[#242834] bg-white dark:bg-[#14161C] text-xs font-semibold text-[#0A0A0C] dark:text-white shrink-0"
-                    >
-                      <option value="units">unidades</option>
-                      <option value="percent">% do lote</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="md:col-span-7 space-y-1.5">
-                  <label className="block text-xs font-medium text-[#334155] dark:text-[#CBD5E1]">
-                    Texto do aviso de escassez (use {'{X}'} para o número restante)
-                  </label>
-                  <input
-                    type="text"
-                    value={salesConfig.texto_cta_escassez}
-                    onChange={(e) =>
-                      setSalesConfig((prev) => ({
-                        ...prev,
-                        texto_cta_escassez: e.target.value,
-                      }))
-                    }
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-
-              <label className="inline-flex items-center gap-2.5 cursor-pointer text-xs font-medium text-[#0A0A0C] dark:text-white">
-                <input
-                  type="checkbox"
-                  checked={salesConfig.mostrar_quantidade_exata}
-                  onChange={(e) =>
-                    setSalesConfig((prev) => ({
-                      ...prev,
-                      mostrar_quantidade_exata: e.target.checked,
-                    }))
-                  }
-                  className="w-4 h-4 accent-[#FF5A00] rounded"
-                />
-                <span>
-                  Mostrar quantidade exacta restante (desmarque para exibir apenas “Últimos bilhetes”)
-                </span>
-              </label>
-
-              <div className="rounded-lg bg-[#FFF5EE] dark:bg-[#291409] border border-[#FDBA74] dark:border-[#9A3412] px-3 py-2 flex items-center gap-2 text-xs font-semibold text-[#C2410C] dark:text-[#FDBA74]">
-                <Flame className="w-3.5 h-3.5 text-[#FF5A00] shrink-0" />
-                <span>
-                  Pré-visualização:{' '}
-                  {formatScarcityMessage(
-                    Math.min(5, salesConfig.limite_alerta_escassez),
-                    salesConfig
-                  )}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-2 border-t border-[#E6F1F8] dark:border-[#242834]">
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-[#334155] dark:text-[#CBD5E1]">
-                    Acção automática quando esgotar
-                  </label>
-                  <select
-                    value={salesConfig.acao_quando_esgotado}
-                    onChange={(e) =>
-                      setSalesConfig((prev) => ({
-                        ...prev,
-                        acao_quando_esgotado: e.target.value as SoldOutAction,
-                      }))
-                    }
-                    className={inputCls}
-                  >
-                    <option value="WAITLIST">Ativar Lista de Espera</option>
-                    <option value="WHATSAPP_CONTACT">
-                      Mostrar botão de contacto / WhatsApp
-                    </option>
-                    <option value="SOLD_OUT_ONLY">Apenas mostrar Esgotado</option>
-                  </select>
-                </div>
-
-                {salesConfig.acao_quando_esgotado === 'WHATSAPP_CONTACT' && (
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-[#334155] dark:text-[#CBD5E1]">
-                      Número WhatsApp da produção (+244)
-                    </label>
-                    <input
-                      type="tel"
-                      value={salesConfig.whatsappContact || ''}
-                      onChange={(e) =>
-                        setSalesConfig((prev) => ({
-                          ...prev,
-                          whatsappContact: e.target.value,
-                        }))
-                      }
-                      placeholder="923 456 789"
-                      className={`${inputCls} font-mono tabular-nums`}
-                    />
                   </div>
                 )}
               </div>
@@ -987,201 +732,6 @@ export function OrganizerDashboardView({
         </div>
       </div>
 
-      {/* Module 4: Real-Time Check-In & Waitlist Statistics Panel */}
-      {events.length > 0 && (() => {
-        const selectedEvt =
-          events.find((e) => e.id === statsEventId) || events[0];
-        const localEventTickets = tickets.filter((t) => t.eventId === selectedEvt.id);
-        const totalSoldForEvt =
-          liveStats && liveStats.eventId === selectedEvt.id
-            ? Math.max(liveStats.totalIssued, liveStats.totalSold)
-            : Math.max(
-                localEventTickets.length,
-                selectedEvt.tiers.reduce((s, t) => s + getTierStock(t).quantidade_vendida, 0)
-              );
-        const totalIssuedForEvt =
-          liveStats && liveStats.eventId === selectedEvt.id
-            ? liveStats.totalIssued
-            : localEventTickets.length;
-        const totalEnteredForEvt =
-          liveStats && liveStats.eventId === selectedEvt.id
-            ? liveStats.totalCheckedIn
-            : localEventTickets.filter((t) => t.checkedIn || t.status === 'USADO').length;
-        const pendingDoor = Math.max(0, totalIssuedForEvt - totalEnteredForEvt);
-        const waitlistCount =
-          liveStats && liveStats.eventId === selectedEvt.id
-            ? liveStats.waitlistCount
-            : 0;
-        const checkInPct =
-          totalIssuedForEvt > 0
-            ? Math.min(100, Math.round((totalEnteredForEvt / totalIssuedForEvt) * 100))
-            : 0;
-
-        return (
-          <div className="bg-white dark:bg-[#14161C] border border-[#CFE7F7] dark:border-[#262A35] rounded-2xl p-5 sm:p-6 space-y-5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <h2 className="font-display text-lg font-bold text-[#0A0A0C] dark:text-white">
-                  Estatísticas de Check-in em Tempo Real
-                </h2>
-                <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
-                  Acompanhe ao vivo quantos bilhetes foram vendidos vs. quantos já entraram na portaria.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <select
-                  aria-label="Selecionar evento para estatísticas de check-in"
-                  value={selectedEvt.id}
-                  onChange={(e) => {
-                    setStatsEventId(e.target.value);
-                    setShowWaitlist(false);
-                  }}
-                  className="h-10 px-3 rounded-xl border border-[#DCEBF6] dark:border-[#282D3A] bg-[#F7FBFE] dark:bg-[#0A0A0C] text-xs font-semibold text-[#0A0A0C] dark:text-white max-w-xs"
-                >
-                  {events.map((evt) => (
-                    <option key={evt.id} value={evt.id}>
-                      {evt.title}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={fetchEventStats}
-                  disabled={loadingStats}
-                  className="inline-flex items-center gap-1.5 px-3 h-10 rounded-xl border border-[#DCEBF6] dark:border-[#282D3A] bg-white dark:bg-[#0E1016] text-xs font-semibold text-[#475569] dark:text-[#CBD5E1] hover:border-[#FF5A00] whitespace-nowrap"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingStats ? 'animate-spin' : ''}`} />
-                  <span>Actualizar</span>
-                </button>
-
-                {onOpenScanner && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenScanner(selectedEvt.id)}
-                    className="inline-flex items-center gap-1.5 px-4 h-10 rounded-xl bg-[#0A0A0C] dark:bg-[#FF5A00] hover:opacity-90 text-white text-xs font-bold whitespace-nowrap"
-                  >
-                    <ScanLine className="w-3.5 h-3.5" />
-                    <span>Abrir Scanner de Portaria</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div className="rounded-xl border border-[#E8EDF2] dark:border-[#242834] bg-[#F8FAFC] dark:bg-[#0E1016] p-3.5">
-                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                  Total vendidos
-                </p>
-                <p className="font-mono text-2xl font-bold text-[#0A0A0C] dark:text-white tabular-nums mt-0.5">
-                  {totalSoldForEvt}
-                </p>
-                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] tabular-nums">
-                  {totalIssuedForEvt} QR emitidos nesta plataforma
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[#BBF7D0] dark:border-[#166534] bg-[#F0FDF4] dark:bg-[#0D2818] p-3.5">
-                <p className="text-[11px] font-semibold text-[#15803D] dark:text-[#4ADE80]">
-                  Já entraram (Check-in)
-                </p>
-                <p className="font-mono text-2xl font-bold text-[#15803D] dark:text-[#4ADE80] tabular-nums mt-0.5">
-                  {totalEnteredForEvt}
-                </p>
-                <p className="text-[11px] text-[#15803D]/80 dark:text-[#4ADE80]/80 tabular-nums">
-                  {checkInPct}% dos bilhetes QR validados
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[#E8EDF2] dark:border-[#242834] bg-[#F8FAFC] dark:bg-[#0E1016] p-3.5">
-                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                  Aguardam entrada
-                </p>
-                <p className="font-mono text-2xl font-bold text-[#0284C7] dark:text-[#89CFF0] tabular-nums mt-0.5">
-                  {pendingDoor}
-                </p>
-                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                  QR válidos por ler na porta
-                </p>
-              </div>
-
-              <div className="rounded-xl border border-[#E8EDF2] dark:border-[#242834] bg-[#F8FAFC] dark:bg-[#0E1016] p-3.5 flex flex-col justify-between">
-                <div>
-                  <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                    Lista de Espera
-                  </p>
-                  <p className="font-mono text-2xl font-bold text-[#FF5A00] tabular-nums mt-0.5">
-                    {waitlistCount}
-                  </p>
-                </div>
-                {waitlistCount > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowWaitlist((v) => !v)}
-                    className="text-left text-[11px] font-semibold text-[#0284C7] dark:text-[#89CFF0] hover:underline"
-                  >
-                    {showWaitlist ? 'Ocultar contactos' : 'Ver contactos interessados'}
-                  </button>
-                ) : (
-                  <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8]">
-                    Interessados quando esgotar
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Check-in progress bar */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#475569] dark:text-[#94A3B8]">
-                  Fluxo de entrada na portaria ({selectedEvt.title})
-                </span>
-                <span className="font-mono font-bold text-[#0A0A0C] dark:text-white tabular-nums">
-                  {totalEnteredForEvt} / {totalIssuedForEvt} ({checkInPct}%)
-                </span>
-              </div>
-              <div className="h-2.5 w-full rounded-full bg-[#E2EAF0] dark:bg-[#232734] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#16A34A] transition-all duration-300"
-                  style={{ width: `${checkInPct}%` }}
-                />
-              </div>
-            </div>
-
-            {showWaitlist && waitlistEntries.length > 0 && (
-              <div className="pt-3 border-t border-[#E6F1F8] dark:border-[#242834] space-y-2">
-                <p className="text-xs font-bold text-[#0A0A0C] dark:text-white inline-flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-[#FF5A00]" />
-                  <span>Contactos na Lista de Espera ({waitlistEntries.length})</span>
-                </p>
-                <div className="max-h-48 overflow-y-auto divide-y divide-[#E6F1F8] dark:divide-[#242834] rounded-xl border border-[#E6F1F8] dark:border-[#242834]">
-                  {waitlistEntries.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs bg-[#F8FAFC] dark:bg-[#0E1016]"
-                    >
-                      <div>
-                        <span className="font-semibold text-[#0A0A0C] dark:text-white">
-                          {entry.name}
-                        </span>
-                        <span className="mx-2 text-[#94A3B8]">·</span>
-                        <span className="font-mono text-[#0284C7] dark:text-[#89CFF0]">
-                          {entry.contact}
-                        </span>
-                      </div>
-                      <span className="text-[11px] text-[#64748B] dark:text-[#94A3B8] tabular-nums">
-                        {formatDateTimePt(entry.createdAt)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })()}
-
       {/* High-density Events Performance Table */}
       <div className="space-y-4">
         <h2 className="font-display text-lg font-bold text-[#0A0A0C] dark:text-[#F8FAFC]">
@@ -1201,21 +751,10 @@ export function OrganizerDashboardView({
             </thead>
             <tbody className="divide-y divide-[#E6F1F8] dark:divide-[#242834]">
               {events.map((evt) => {
-                const evtSalesCfg = resolveEventSalesConfig(evt);
-                const tierStocks = evt.tiers.map((t) => getTierStock(t));
-                const cap = tierStocks.reduce((s, t) => s + t.quantidade_total, 0);
-                const sold = tierStocks.reduce((s, t) => s + t.quantidade_vendida, 0);
-                const rev = evt.tiers.reduce(
-                  (s, t) => s + getTierStock(t).quantidade_vendida * t.priceKz,
-                  0
-                );
+                const cap = evt.tiers.reduce((s, t) => s + t.capacity, 0);
+                const sold = evt.tiers.reduce((s, t) => s + t.sold, 0);
+                const rev = evt.tiers.reduce((s, t) => s + t.sold * t.priceKz, 0);
                 const pct = cap > 0 ? Math.round((sold / cap) * 100) : 0;
-                const allSoldOut =
-                  tierStocks.length > 0 &&
-                  tierStocks.every((s) => s.status === 'ESGOTADO');
-                const hasScarcity = tierStocks.some((s) =>
-                  isTierInScarcity(s, evtSalesCfg)
-                );
                 const trend = getEventPriceTrend(evt);
 
                 return (
@@ -1224,22 +763,9 @@ export function OrganizerDashboardView({
                     className="hover:bg-[#F5FAFE] dark:hover:bg-[#1A1D26] transition-colors"
                   >
                     <td className="py-3.5 px-4">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-semibold text-[#0A0A0C] dark:text-[#F8FAFC]">
-                          {evt.title}
-                        </p>
-                        {allSoldOut && (
-                          <span className="px-2 py-0.5 rounded-md bg-[#FEE2E2] dark:bg-[#3A161A] text-[#B91C1C] dark:text-[#FCA5A5] text-[10px] font-bold uppercase">
-                            ESGOTADO
-                          </span>
-                        )}
-                        {!allSoldOut && hasScarcity && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FFF5EE] dark:bg-[#291409] text-[#FF5A00] text-[10px] font-bold uppercase">
-                            <Flame className="w-3 h-3" />
-                            <span>Escassez</span>
-                          </span>
-                        )}
-                      </div>
+                      <p className="font-semibold text-[#0A0A0C] dark:text-[#F8FAFC]">
+                        {evt.title}
+                      </p>
                       <p className="text-xs text-[#475569] dark:text-[#94A3B8]">
                         {evt.category} · {evt.venue}
                       </p>
@@ -1266,24 +792,14 @@ export function OrganizerDashboardView({
                       {formatKz(rev)}
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
-                        {onOpenScanner && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenScanner(evt.id)}
-                            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border border-[#DCEBF6] dark:border-[#2A2E38] bg-white dark:bg-[#0E1016] text-xs font-semibold text-[#0A0A0C] dark:text-white hover:border-[#FF5A00] transition-colors"
-                          >
-                            <ScanLine className="w-3.5 h-3.5 text-[#0284C7] dark:text-[#89CFF0]" />
-                            <span>Portaria</span>
-                          </button>
-                        )}
+                      <div className="inline-flex items-center gap-2.5">
                         <button
                           type="button"
                           onClick={() => setEditingEvent(evt)}
                           className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border border-[#CFE7F7] dark:border-[#2A2E38] bg-[#EFF8FE] dark:bg-[#0E1016] text-xs font-semibold text-[#0A0A0C] dark:text-[#89CFF0] hover:border-[#FF5A00] transition-colors"
                         >
                           <Pencil className="w-3.5 h-3.5 text-[#FF5A00]" />
-                          <span>Editar & Alertas</span>
+                          <span>Editar ingressos</span>
                         </button>
                         <button
                           type="button"

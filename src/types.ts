@@ -5,20 +5,6 @@ export type EventCategory =
   | 'Conferências'
   | 'Desporto';
 
-export type TierStockStatus = 'ATIVO' | 'ESGOTADO' | 'PAUSADO';
-
-export type SoldOutAction = 'SOLD_OUT_ONLY' | 'WAITLIST' | 'WHATSAPP_CONTACT';
-
-export interface EventSalesConfig {
-  limite_alerta_escassez: number;
-  scarcityUnit: 'units' | 'percent';
-  mostrar_quantidade_exata: boolean;
-  texto_cta_escassez: string;
-  acao_quando_esgotado: SoldOutAction;
-  whatsappContact?: string;
-  contactLabel?: string;
-}
-
 export interface TicketTier {
   id: string;
   name: string;
@@ -29,10 +15,6 @@ export interface TicketTier {
   ticketBannerUrl?: string;
   capacity: number;
   sold: number;
-  quantidade_total?: number;
-  quantidade_vendida?: number;
-  quantidade_reservada?: number;
-  status?: TierStockStatus;
   perks: string[];
 }
 
@@ -49,14 +31,12 @@ export interface TicketEvent {
   venue: string;
   city: string;
   organizer: string;
-  ownerUserId?: string;
   imageUrl: string;
   bannerUrl?: string;
   featured?: boolean;
   ageRating: string;
   description: string;
   highlights: string[];
-  salesConfig?: EventSalesConfig;
   tiers: TicketTier[];
 }
 
@@ -123,11 +103,8 @@ export type PaymentMethod = 'mcx_express' | 'mcx_reference';
 
 export type PaymentStatus = 'PENDING' | 'AUTHORIZED' | 'DECLINED' | 'EXPIRED';
 
-export type TicketValidationStatus = 'VALIDO' | 'USADO' | 'CANCELADO';
-
 export interface IssuedTicket {
   id: string;
-  qrToken?: string;
   code: string;
   signature: string;
   orderId: string;
@@ -144,10 +121,8 @@ export interface IssuedTicket {
   holderEmail: string;
   holderPhone: string;
   issuedAt: string;
-  status?: TicketValidationStatus;
   checkedIn: boolean;
   checkedInAt?: string;
-  checkedInBy?: string;
   source?: 'official' | 'resale';
   sellerName?: string;
   safeTicketProtected?: boolean;
@@ -210,66 +185,25 @@ export interface CheckInLog {
   id: string;
   ticketCode: string;
   holderName: string;
-  eventId?: string;
   eventTitle: string;
   tierName: string;
   result: 'VALID' | 'ALREADY_USED' | 'INVALID';
   scannedAt: string;
-  scannedBy?: string;
-  firstUsedAt?: string;
   note: string;
 }
 
-export interface TierInventoryRecord {
-  eventId: string;
-  tierId: string;
-  tierName: string;
-  ownerUserId?: string;
-  quantidade_total: number;
-  quantidade_vendida: number;
-  quantidade_reservada: number;
-  status: TierStockStatus;
-  updatedAt: string;
-}
-
-export interface WaitlistEntry {
-  id: string;
-  eventId: string;
-  eventTitle: string;
-  tierId?: string;
-  tierName?: string;
-  name: string;
-  contact: string;
-  createdAt: string;
-}
-
-export interface EventCheckInStats {
-  eventId: string;
-  totalCapacity: number;
-  totalSold: number;
-  totalReserved: number;
-  totalIssued: number;
-  totalCheckedIn: number;
-  waitlistCount: number;
-  tiers: TierInventoryRecord[];
-  recentLogs: CheckInLog[];
-}
-
 export type UserRole = 'user' | 'organizer' | 'staff' | 'admin' | 'super_admin';
-export type UserAccountStatus = 'ACTIVE' | 'SUSPENDED' | 'BLOCKED' | 'BANNED';
+export type UserAccountStatus = 'ACTIVE' | 'SUSPENDED';
 
 export type StaffPermission =
   | 'manage_events'
   | 'manage_campaigns'
-  | 'manage_notifications'
-  | 'manage_cms'
   | 'manage_partners'
   | 'manage_users'
   | 'view_transactions'
   | 'manage_resales'
   | 'manage_coupons'
   | 'manage_settings'
-  | 'view_analytics'
   | 'view_audit';
 
 export interface AuthUser {
@@ -279,7 +213,6 @@ export interface AuthUser {
   phone: string;
   role: UserRole;
   status: UserAccountStatus;
-  statusReason?: string;
   permissions?: StaffPermission[];
   department?: string;
   createdBy?: string;
@@ -334,71 +267,12 @@ export interface PlatformSettings {
   maintenanceNotice: string;
 }
 
-export type AuditSeverity = 'info' | 'warning' | 'security' | 'error';
-
-export type AuditCategory =
-  | 'auth'
-  | 'users'
-  | 'events'
-  | 'payments'
-  | 'cms'
-  | 'notifications'
-  | 'campaigns'
-  | 'security'
-  | 'system';
-
 export interface AdminAuditEntry {
   id: string;
   actorEmail: string;
   action: string;
   target: string;
-  severity?: AuditSeverity;
-  category?: AuditCategory;
   createdAt: string;
-}
-
-export type NotificationType = 'info' | 'promo' | 'warning' | 'urgent';
-export type NotificationAudience = 'all' | 'users' | 'organizers' | 'specific';
-
-export interface SystemNotification {
-  id: string;
-  title: string;
-  message: string;
-  type: NotificationType;
-  audience: NotificationAudience;
-  targetUserId?: string;
-  targetUserEmail?: string;
-  ctaLabel?: string;
-  ctaUrl?: string;
-  active: boolean;
-  readByUserIds: string[];
-  createdBy: string;
-  createdAt: string;
-}
-
-export type SiteContentMap = Record<string, string>;
-
-export interface PageVisitRecord {
-  id: string;
-  sessionId: string;
-  page: string;
-  path: string;
-  eventId?: string;
-  userId?: string;
-  deviceType: 'desktop' | 'mobile' | 'tablet';
-  referrer?: string;
-  createdAt: string;
-}
-
-export interface SystemAnalyticsSummary {
-  totalVisits: number;
-  uniqueVisitors: number;
-  visitsToday: number;
-  visitsLast7Days: number;
-  dailySeries: Array<{ date: string; label: string; visits: number; unique: number }>;
-  topPages: Array<{ page: string; label: string; visits: number; sharePct: number }>;
-  devices: Array<{ device: 'desktop' | 'mobile' | 'tablet'; label: string; count: number; pct: number }>;
-  recentVisits: PageVisitRecord[];
 }
 
 export interface ServerTransactionSummary {
@@ -437,10 +311,6 @@ export interface AdminOverviewResponse {
   auditLogs: AdminAuditEntry[];
   partners: PlatformPartner[];
   testimonials: PlatformTestimonial[];
-  campaigns?: PromoCampaign[];
-  notifications?: SystemNotification[];
-  siteContent?: SiteContentMap;
-  analytics?: SystemAnalyticsSummary;
 }
 
 export type PromoCreativeKind =
@@ -448,9 +318,7 @@ export type PromoCreativeKind =
   | 'flyer'
   | 'popup'
   | 'ticker'
-  | 'floating_card'
-  | 'cta_bar'
-  | 'ad_spotlight';
+  | 'floating_card';
 
 export type PromoTargetScreen =
   | 'all'
@@ -482,8 +350,6 @@ export interface PromoCampaign {
   behavior: PromoBehavior;
   accentTone: PromoAccentTone;
   autoHideSeconds?: number;
-  impressions?: number;
-  clicks?: number;
   active: boolean;
   createdAt: string;
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Lock } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import { AdminAuthModal } from './components/AdminAuthModal';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { BrandMark } from './components/BrandMark';
@@ -19,7 +19,6 @@ import {
   UserDashboardView,
   type UserDashboardTab,
 } from './components/UserDashboardView';
-import type { CheckInOutcome } from './components/CheckInValidatorView';
 import { INITIAL_EVENTS } from './data/events';
 import { INITIAL_RESALE_LISTINGS } from './data/resaleListings';
 import type {
@@ -34,14 +33,9 @@ import type {
   PromoTargetScreen,
   ResaleListing,
   SellerEscrowEntry,
-  SiteContentMap,
-  SystemNotification,
   TicketEvent,
-  TierInventoryRecord,
 } from './types';
 import { hasAdminPanelAccess } from './utils/rbac';
-import { DEFAULT_SITE_CONTENT, getSiteText } from './utils/siteContent';
-import { getTierStock } from './utils/ticketing';
 
 const STORAGE_KEYS = {
   events: 'palcopass_events_v2',
@@ -160,11 +154,9 @@ export default function App() {
   const [adminUser, setAdminUser] = useState<AuthUser | null>(null);
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
 
-  // Public Partners, Sponsors, Supporters, Client Companies, Testimonials, CMS & Notifications (fetched from server)
+  // Public Partners, Sponsors, Supporters, Client Companies & Testimonials (fetched from server)
   const [partners, setPartners] = useState<PlatformPartner[]>([]);
   const [testimonials, setTestimonials] = useState<PlatformTestimonial[]>([]);
-  const [siteContent, setSiteContent] = useState<SiteContentMap>(DEFAULT_SITE_CONTENT);
-  const [notifications, setNotifications] = useState<SystemNotification[]>([]);
 
   const refreshShowcase = useCallback(() => {
     fetch('/api/showcase')
@@ -174,175 +166,14 @@ export default function App() {
         if (Array.isArray(data.partners)) setPartners(data.partners);
         if (Array.isArray(data.testimonials)) setTestimonials(data.testimonials);
       })
-      .catch(() => {});
-  }, []);
-
-  const refreshCampaigns = useCallback(() => {
-    fetch('/api/campaigns')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { campaigns?: PromoCampaign[] } | null) => {
-        if (data && Array.isArray(data.campaigns)) {
-          setPromoCampaigns(data.campaigns);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const refreshSiteContent = useCallback(() => {
-    fetch('/api/site-content')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { content?: SiteContentMap } | null) => {
-        if (data && data.content && typeof data.content === 'object') {
-          setSiteContent({ ...DEFAULT_SITE_CONTENT, ...data.content });
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const refreshNotifications = useCallback(() => {
-    const headers: Record<string, string> = {};
-    if (userToken) {
-      headers.Authorization = `Bearer ${userToken}`;
-    }
-    fetch('/api/notifications', { headers })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { notifications?: SystemNotification[] } | null) => {
-        if (data && Array.isArray(data.notifications)) {
-          setNotifications(data.notifications);
-        }
-      })
-      .catch(() => {});
-  }, [userToken]);
-
-  const handleMarkNotificationRead = useCallback(
-    (id: string) => {
-      if (!userToken) return;
-      fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${userToken}` },
-      })
-        .then(() => refreshNotifications())
-        .catch(() => {});
-    },
-    [userToken, refreshNotifications]
-  );
-
-  const refreshInventory = useCallback(() => {
-    fetch('/api/inventory')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { tiers?: TierInventoryRecord[]; inventory?: TierInventoryRecord[] } | null) => {
-        const list = data?.tiers || data?.inventory;
-        if (!Array.isArray(list) || list.length === 0) {
-          return;
-        }
-        const byKey = new Map<string, TierInventoryRecord>();
-        const ownerByEvent = new Map<string, string>();
-        for (const rec of list) {
-          byKey.set(`${rec.eventId}::${rec.tierId}`, rec);
-          if (rec.ownerUserId) {
-            ownerByEvent.set(rec.eventId, rec.ownerUserId);
-          }
-        }
-        setEvents((prev) =>
-          prev.map((evt) => {
-            let changed = false;
-            const syncedOwner = ownerByEvent.get(evt.id);
-            const nextTiers = evt.tiers.map((tier) => {
-              const rec = byKey.get(`${evt.id}::${tier.id}`);
-              if (!rec) return tier;
-              if (
-                tier.capacity === rec.quantidade_total &&
-                tier.sold === rec.quantidade_vendida &&
-                tier.quantidade_total === rec.quantidade_total &&
-                tier.quantidade_vendida === rec.quantidade_vendida &&
-                (tier.quantidade_reservada || 0) === rec.quantidade_reservada &&
-                tier.status === rec.status
-              ) {
-                return tier;
-              }
-              changed = true;
-              return {
-                ...tier,
-                capacity: rec.quantidade_total,
-                sold: rec.quantidade_vendida,
-                quantidade_total: rec.quantidade_total,
-                quantidade_vendida: rec.quantidade_vendida,
-                quantidade_reservada: rec.quantidade_reservada,
-                status: rec.status,
-              };
-            });
-            if (!changed && (!syncedOwner || evt.ownerUserId === syncedOwner)) {
-              return evt;
-            }
-            return {
-              ...evt,
-              ownerUserId: evt.ownerUserId || syncedOwner,
-              tiers: nextTiers,
-            };
-          })
-        );
-      })
       .catch(() => {
-        // ignore transient network errors
+        // ignore transient errors
       });
   }, []);
 
   useEffect(() => {
     refreshShowcase();
-    refreshInventory();
-    refreshCampaigns();
-    refreshSiteContent();
-  }, [refreshShowcase, refreshInventory, refreshCampaigns, refreshSiteContent]);
-
-  useEffect(() => {
-    refreshNotifications();
-  }, [refreshNotifications]);
-
-  // Real Page Visit Tracking Beacon (non-PII session ID)
-  useEffect(() => {
-    if (activeSection === 'admin') return;
-    let sessionId = 'anon';
-    try {
-      const existing = window.sessionStorage.getItem('realiza_visit_sid');
-      if (existing) {
-        sessionId = existing;
-      } else {
-        sessionId =
-          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? crypto.randomUUID()
-            : `sid-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        window.sessionStorage.setItem('realiza_visit_sid', sessionId);
-      }
-    } catch {
-      sessionId = `sid-${Date.now()}`;
-    }
-
-    const width = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const deviceType: 'desktop' | 'mobile' | 'tablet' =
-      width < 640 ? 'mobile' : width < 1024 ? 'tablet' : 'desktop';
-    const path =
-      activeSection === 'eventos' && selectedEventId
-        ? `/eventos/${selectedEventId}`
-        : `/${activeSection === 'eventos' ? '' : activeSection}`;
-
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (userToken) {
-      headers.Authorization = `Bearer ${userToken}`;
-    }
-
-    fetch('/api/analytics/visit', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        page: selectedEventId ? 'event_detail' : activeSection,
-        path,
-        eventId: selectedEventId || undefined,
-        sessionId,
-        deviceType,
-        referrer: document.referrer || undefined,
-      }),
-    }).catch(() => {});
-  }, [activeSection, selectedEventId, userToken]);
+  }, [refreshShowcase]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -460,15 +291,6 @@ export default function App() {
   }, []);
 
   const handleNavigate = (section: AppSection) => {
-    // Strict isolation: regular users can never navigate to the admin workspace
-    if (
-      section === 'admin' &&
-      (!adminUser || !adminToken || !hasAdminPanelAccess(adminUser.role))
-    ) {
-      setActiveSection('eventos');
-      setSelectedEventId(null);
-      return;
-    }
     setActiveSection(section);
     setSelectedEventId(null);
     window.scrollTo({ top: 0 });
@@ -544,10 +366,7 @@ export default function App() {
       .sort((a, b) => a.priceKz - b.priceKz)[0];
 
     const availableOfficial = [...event.tiers]
-      .filter((t) => {
-        const st = getTierStock(t);
-        return st.status === 'ATIVO' && st.disponiveis > 0;
-      })
+      .filter((t) => t.capacity - t.sold > 0)
       .sort((a, b) => a.priceKz - b.priceKz)[0];
 
     if (
@@ -653,29 +472,14 @@ export default function App() {
                 .filter((m) => m.tierId === tier.id)
                 .reduce((sum, m) => sum + m.quantity, 0);
               if (purchased === 0) return tier;
-              const nextSold = Math.min(tier.capacity, tier.sold + purchased);
-              const nextTotal =
-                typeof tier.quantidade_total === 'number'
-                  ? tier.quantidade_total
-                  : tier.capacity;
               return {
                 ...tier,
-                sold: nextSold,
-                quantidade_total: nextTotal,
-                quantidade_vendida: nextSold,
-                status:
-                  tier.status === 'PAUSADO'
-                    ? 'PAUSADO'
-                    : nextSold >= nextTotal
-                      ? 'ESGOTADO'
-                      : 'ATIVO',
+                sold: Math.min(tier.capacity, tier.sold + purchased),
               };
             }),
           };
         })
       );
-
-      refreshInventory();
 
       // Update fan-to-fan resale listing stock & credit Seller SafeTicket Escrow ledger
       const resaleItems = order.items.filter(
@@ -728,7 +532,7 @@ export default function App() {
 
       setCart([]);
     },
-    [refreshInventory]
+    []
   );
 
   const handlePublishListing = (listing: ResaleListing) => {
@@ -816,157 +620,99 @@ export default function App() {
   };
 
   const handleCheckIn = useCallback(
-    async (rawCode: string, expectedEventId?: string): Promise<CheckInOutcome> => {
-      const token = userToken || adminToken;
+    async (rawCode: string) => {
+      const normalized = rawCode.trim().toUpperCase();
+      const match = tickets.find((t) => t.code.toUpperCase() === normalized);
       const scannedAt = new Date().toISOString();
 
-      if (!token) {
-        return {
-          result: 'INVALID',
-          reason: 'UNAUTHENTICATED',
-          message:
-            'Sessão expirada ou sem autenticação. Inicie sessão como gestor do evento ou equipa autorizada.',
-        };
-      }
-
-      try {
-        const res = await fetch('/api/tickets/checkin', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            code: rawCode.trim(),
-            eventId: expectedEventId || undefined,
-          }),
-        });
-
-        const data = (await res.json()) as {
-          result?: 'VALID' | 'ALREADY_USED' | 'INVALID';
-          reason?: string;
-          message?: string;
-          error?: string;
-          checkedInAt?: string;
-          firstUsedAt?: string;
-          signatureVerified?: boolean;
-          ticket?: IssuedTicket;
-        };
-
-        if (res.status === 401 || res.status === 403) {
-          return {
-            result: 'INVALID',
-            reason: 'FORBIDDEN',
-            message:
-              data.error ||
-              'Acesso negado. Apenas o gestor do evento ou equipa autorizada podem validar entradas.',
-          };
-        }
-
-        const outcomeResult = data.result || 'INVALID';
-        const outcomeMessage =
-          data.message ||
-          data.error ||
-          'Bilhete inválido ou não reconhecido pela bilheteira.';
-
-        if (data.ticket) {
-          const serverTicket = data.ticket;
-          setTickets((prev) => {
-            const exists = prev.some(
-              (t) =>
-                t.id === serverTicket.id ||
-                t.code === serverTicket.code ||
-                (serverTicket.qrToken && t.qrToken === serverTicket.qrToken)
-            );
-            if (!exists) return [serverTicket, ...prev];
-            return prev.map((t) =>
-              t.id === serverTicket.id ||
-              t.code === serverTicket.code ||
-              (serverTicket.qrToken && t.qrToken === serverTicket.qrToken)
-                ? {
-                    ...t,
-                    status: 'USADO',
-                    checkedIn: true,
-                    checkedInAt: serverTicket.checkedInAt || data.checkedInAt || scannedAt,
-                  }
-                : t
-            );
-          });
-        }
-
+      if (!match) {
         const log: CheckInLog = {
           id: `log-${Date.now()}`,
-          ticketCode: data.ticket?.code || rawCode.trim().slice(0, 36),
-          holderName: data.ticket?.holderName || 'Desconhecido',
-          eventId: data.ticket?.eventId || expectedEventId,
-          eventTitle: data.ticket?.eventTitle || 'Código não localizado',
-          tierName: data.ticket?.tierName || '—',
-          result: outcomeResult,
-          scannedAt: data.checkedInAt || scannedAt,
-          firstUsedAt: data.firstUsedAt,
-          note: outcomeMessage,
-        };
-        setCheckInLogs((prev) => [log, ...prev].slice(0, 60));
-
-        return {
-          result: outcomeResult,
-          reason: data.reason,
-          message: outcomeMessage,
-          checkedInAt: data.checkedInAt,
-          firstUsedAt: data.firstUsedAt,
-          signatureVerified: Boolean(data.signatureVerified),
-          ticket: data.ticket,
-        };
-      } catch {
-        return {
+          ticketCode: normalized,
+          holderName: 'Desconhecido',
+          eventTitle: 'Código não localizado',
+          tierName: '—',
           result: 'INVALID',
-          reason: 'NETWORK_ERROR',
-          message:
-            'Sem ligação ao servidor de validação. Por segurança anti-clonagem, a entrada não pode ser autorizada offline.',
+          scannedAt,
+          note: 'Código não encontrado na base de bilhetes emitidos.',
+        };
+        setCheckInLogs((prev) => [log, ...prev].slice(0, 50));
+        return {
+          result: 'INVALID' as const,
+          message: `O código "${normalized}" não corresponde a nenhum bilhete válido emitido nesta bilheteira.`,
         };
       }
-    },
-    [userToken, adminToken]
-  );
 
-  const syncEventInventoryToServer = useCallback(
-    (evt: TicketEvent) => {
-      const token = userToken || adminToken;
-      if (!token) return;
-      fetch('/api/inventory/sync', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          eventId: evt.id,
-          tiers: evt.tiers.map((t) => {
-            const st = getTierStock(t);
-            return {
-              tierId: t.id,
-              tierName: t.name,
-              quantidade_total: st.quantidade_total,
-              quantidade_vendida: st.quantidade_vendida,
-              status: st.status,
-            };
-          }),
-        }),
-      })
-        .then(() => refreshInventory())
-        .catch(() => {});
+      let signatureVerified = false;
+      try {
+        const res = await fetch('/api/tickets/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: match.code, signature: match.signature }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { signatureValid?: boolean };
+          signatureVerified = Boolean(data.signatureValid);
+        }
+      } catch {
+        signatureVerified = false;
+      }
+
+      if (match.checkedIn) {
+        const log: CheckInLog = {
+          id: `log-${Date.now()}`,
+          ticketCode: match.code,
+          holderName: match.holderName,
+          eventTitle: match.eventTitle,
+          tierName: match.tierName,
+          result: 'ALREADY_USED',
+          scannedAt,
+          note: 'Tentativa de entrada duplicada.',
+        };
+        setCheckInLogs((prev) => [log, ...prev].slice(0, 50));
+        return {
+          result: 'ALREADY_USED' as const,
+          message:
+            'Este bilhete já foi validado anteriormente. Entrada bloqueada para evitar duplicação.',
+          signatureVerified,
+          ticket: match,
+        };
+      }
+
+      const updatedTicket: IssuedTicket = {
+        ...match,
+        checkedIn: true,
+        checkedInAt: scannedAt,
+      };
+      setTickets((prev) =>
+        prev.map((t) => (t.id === match.id ? updatedTicket : t))
+      );
+
+      const log: CheckInLog = {
+        id: `log-${Date.now()}`,
+        ticketCode: match.code,
+        holderName: match.holderName,
+        eventTitle: match.eventTitle,
+        tierName: match.tierName,
+        result: 'VALID',
+        scannedAt,
+        note: 'Entrada autorizada.',
+      };
+      setCheckInLogs((prev) => [log, ...prev].slice(0, 50));
+
+      return {
+        result: 'VALID' as const,
+        message: `Entrada confirmada para ${match.holderName} (${match.tierName}).`,
+        signatureVerified,
+        ticket: updatedTicket,
+      };
     },
-    [userToken, adminToken, refreshInventory]
+    [tickets]
   );
 
   const handleCreateEvent = (newEvent: TicketEvent) => {
-    const ownedEvent: TicketEvent = {
-      ...newEvent,
-      ownerUserId: newEvent.ownerUserId || currentUser?.id || adminUser?.id,
-    };
-    setEvents((prev) => [ownedEvent, ...prev]);
-    syncEventInventoryToServer(ownedEvent);
-    showToast(`Evento "${ownedEvent.title}" publicado na bilheteira.`);
+    setEvents((prev) => [newEvent, ...prev]);
+    showToast(`Evento "${newEvent.title}" publicado na bilheteira.`);
   };
 
   const handleUpdateEvent = (updatedEvent: TicketEvent) => {
@@ -983,13 +729,12 @@ export default function App() {
         return updatedEvent;
       })
     );
-    syncEventInventoryToServer(updatedEvent);
     if (sawDrop && !sawRise) {
       showToast('Preços reduzidos — os utilizadores já vêem o aviso de descida.');
     } else if (sawRise && !sawDrop) {
       showToast('Preços actualizados — a subida já está visível na bilheteira.');
     } else {
-      showToast(`Evento, alertas e stock de "${updatedEvent.title}" actualizados.`);
+      showToast(`Evento e ingressos de "${updatedEvent.title}" actualizados.`);
     }
   };
 
@@ -1008,13 +753,21 @@ export default function App() {
   };
 
   const handleUserAuthenticated = (token: string, user: AuthUser) => {
-    // Strict separation: regular login only opens customer/organizer dashboard
-    if (hasAdminPanelAccess(user.role)) {
-      showToast('Utilize o acesso reservado da administração.');
-      return;
-    }
     setUserToken(token);
     setCurrentUser(user);
+    if (hasAdminPanelAccess(user.role)) {
+      setAdminToken(token);
+      setAdminUser(user);
+      setActiveSection('admin');
+      setSelectedEventId(null);
+      window.scrollTo({ top: 0 });
+      showToast(
+        user.role === 'staff'
+          ? `Painel do Funcionário aberto para ${user.name.split(' ')[0]}.`
+          : `Consola Administrativa aberta para ${user.name.split(' ')[0]}.`
+      );
+      return;
+    }
     setActiveSection('conta');
     setSelectedEventId(null);
     window.scrollTo({ top: 0 });
@@ -1076,19 +829,31 @@ export default function App() {
     ? events.find((e) => e.id === selectedEventId) || null
     : null;
 
-  const isAdminWorkspaceActive =
-    activeSection === 'admin' &&
-    Boolean(adminUser && adminToken && hasAdminPanelAccess(adminUser.role));
+  const handleCreateCampaign = (campaign: PromoCampaign) => {
+    setPromoCampaigns((prev) => [campaign, ...prev]);
+    showToast(`Campanha "${campaign.title}" publicada nas telas.`);
+  };
 
-  // If someone lands on 'admin' without valid admin session, bounce cleanly to storefront
-  useEffect(() => {
-    if (activeSection === 'admin' && !isAdminWorkspaceActive) {
-      setActiveSection('eventos');
-    }
-  }, [activeSection, isAdminWorkspaceActive]);
+  const handleUpdateCampaign = (updated: PromoCampaign) => {
+    setPromoCampaigns((prev) =>
+      prev.map((c) => (c.id === updated.id ? updated : c))
+    );
+    showToast(`Campanha "${updated.title}" actualizada.`);
+  };
+
+  const handleToggleCampaign = (campaignId: string) => {
+    setPromoCampaigns((prev) =>
+      prev.map((c) => (c.id === campaignId ? { ...c, active: !c.active } : c))
+    );
+  };
+
+  const handleDeleteCampaign = (campaignId: string) => {
+    setPromoCampaigns((prev) => prev.filter((c) => c.id !== campaignId));
+    showToast('Campanha promocional removida.');
+  };
 
   const currentPromoScreen: Exclude<PromoTargetScreen, 'all'> | null =
-    isAdminWorkspaceActive
+    activeSection === 'admin'
       ? null
       : activeSection === 'eventos'
         ? selectedEvent
@@ -1099,91 +864,9 @@ export default function App() {
           : 'agenda_ofertas';
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const globalAnnouncementText = getSiteText(
-    siteContent,
-    'global_announcement_text',
-    ''
-  ).trim();
-  const globalAnnouncementCta = getSiteText(
-    siteContent,
-    'global_announcement_cta',
-    'Explorar eventos'
-  ).trim();
-
-  // Regular logged-in users NEVER see the footer admin login icon
-  const showFooterAdminIcon =
-    !currentUser || Boolean(adminUser && adminToken && hasAdminPanelAccess(adminUser.role));
-
-  // FULL-BLEED LEFT-SIDEBAR ADMIN CONSOLE (separate from public storefront chrome)
-  if (isAdminWorkspaceActive && adminUser && adminToken) {
-    return (
-      <>
-        <AdminDashboardView
-          adminUser={adminUser}
-          adminToken={adminToken}
-          theme={theme}
-          onToggleTheme={handleToggleTheme}
-          events={events}
-          orders={orders}
-          tickets={tickets}
-          checkInLogs={checkInLogs}
-          resaleListings={resaleListings}
-          escrowEntries={escrowEntries}
-          campaigns={promoCampaigns}
-          siteContent={siteContent}
-          onCreateEvent={handleCreateEvent}
-          onUpdateEvent={handleUpdateEvent}
-          onToggleFeaturedEvent={handleToggleFeaturedEvent}
-          onDeleteEvent={handleDeleteEvent}
-          onSelectEvent={handleSelectEvent}
-          onToggleListingStatus={handleToggleListingStatus}
-          onRemoveListing={handleRemoveListing}
-          onReleaseEscrow={handleReleaseEscrow}
-          onWithdrawEscrow={handleWithdrawEscrow}
-          onCampaignsChanged={refreshCampaigns}
-          onNotificationsChanged={refreshNotifications}
-          onSiteContentUpdated={(next) =>
-            setSiteContent({ ...DEFAULT_SITE_CONTENT, ...next })
-          }
-          onShowcaseChanged={refreshShowcase}
-          onLogoutAdmin={handleAdminLogout}
-          onBackToStore={() => handleNavigate('eventos')}
-        />
-        {toastMessage && (
-          <div
-            role="status"
-            className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#0A0A0C] dark:bg-[#1A1D26] text-white text-sm border border-[#89CFF0]/30 shadow-lg no-print"
-          >
-            <CheckCircle2 className="w-4 h-4 text-[#FF5A00] shrink-0" />
-            <span>{toastMessage}</span>
-          </div>
-        )}
-      </>
-    );
-  }
 
   return (
     <div className="min-h-screen flex flex-col bg-white dark:bg-[#0A0A0C] text-[#0A0A0C] dark:text-[#F8FAFC] transition-colors">
-      {/* Optional CMS Global Announcement Bar */}
-      {globalAnnouncementText && (
-        <div className="bg-[#0A0A0C] dark:bg-[#141824] text-white border-b border-white/10 no-print">
-          <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs">
-            <span className="font-medium text-white/95 text-center">
-              {globalAnnouncementText}
-            </span>
-            {globalAnnouncementCta && (
-              <button
-                type="button"
-                onClick={() => handleNavigate('eventos')}
-                className="font-bold text-[#FF5A00] hover:underline whitespace-nowrap"
-              >
-                {globalAnnouncementCta} →
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       <Navbar
         activeSection={activeSection}
         onNavigate={handleNavigate}
@@ -1193,8 +876,6 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         currentUser={currentUser}
         onOpenUserAuth={() => setUserAuthOpen(true)}
-        notifications={notifications}
-        onMarkNotificationRead={handleMarkNotificationRead}
       />
 
       <main className="flex-1">
@@ -1214,7 +895,6 @@ export default function App() {
             favoriteIds={favoriteIds}
             partners={partners}
             testimonials={testimonials}
-            siteContent={siteContent}
             onToggleFavorite={handleToggleFavorite}
             onSelectEvent={handleSelectEvent}
             onQuickBuyEvent={handleQuickBuyEvent}
@@ -1237,7 +917,6 @@ export default function App() {
         {activeSection === 'agenda' && (
           <AgendaPublicView
             events={events}
-            siteContent={siteContent}
             onSelectEvent={handleSelectEvent}
             onQuickBuyEvent={handleQuickBuyEvent}
           />
@@ -1247,7 +926,6 @@ export default function App() {
           <OfertasPublicView
             events={events}
             resaleListings={resaleListings}
-            siteContent={siteContent}
             onSelectEvent={handleSelectEvent}
             onQuickBuyEvent={handleQuickBuyEvent}
             onGoToSell={() => openUserTool('sell')}
@@ -1256,7 +934,6 @@ export default function App() {
 
         {activeSection === 'como-funciona' && (
           <ComoFuncionaPublicView
-            siteContent={siteContent}
             onExploreEvents={() => handleNavigate('eventos')}
             onOpenUserPanel={() => openUserTool('overview')}
           />
@@ -1311,9 +988,57 @@ export default function App() {
             </button>
           </div>
         )}
+
+        {activeSection === 'admin' && adminUser && adminToken && (
+          <AdminDashboardView
+            adminUser={adminUser}
+            adminToken={adminToken}
+            events={events}
+            orders={orders}
+            tickets={tickets}
+            resaleListings={resaleListings}
+            escrowEntries={escrowEntries}
+            campaigns={promoCampaigns}
+            onCreateEvent={handleCreateEvent}
+            onUpdateEvent={handleUpdateEvent}
+            onToggleFeaturedEvent={handleToggleFeaturedEvent}
+            onDeleteEvent={handleDeleteEvent}
+            onSelectEvent={handleSelectEvent}
+            onToggleListingStatus={handleToggleListingStatus}
+            onRemoveListing={handleRemoveListing}
+            onReleaseEscrow={handleReleaseEscrow}
+            onWithdrawEscrow={handleWithdrawEscrow}
+            onCreateCampaign={handleCreateCampaign}
+            onUpdateCampaign={handleUpdateCampaign}
+            onToggleCampaign={handleToggleCampaign}
+            onDeleteCampaign={handleDeleteCampaign}
+            onShowcaseChanged={refreshShowcase}
+            onLogoutAdmin={handleAdminLogout}
+            onBackToStore={() => handleNavigate('eventos')}
+          />
+        )}
+
+        {activeSection === 'admin' && (!adminUser || !adminToken) && (
+          <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
+            <BrandMark className="w-12 h-12 mx-auto" />
+            <h1 className="font-display text-2xl font-bold text-[#0A0A0C] dark:text-white">
+              Área Administrativa realiza.ao
+            </h1>
+            <p className="text-sm text-[#64748B] dark:text-[#94A3B8]">
+              Autentique-se com as credenciais administrativas para aceder ao painel de controlo Master.
+            </p>
+            <button
+              type="button"
+              onClick={() => setAdminAuthOpen(true)}
+              className="inline-flex items-center justify-center px-6 h-11 rounded-full bg-[#0A0A0C] dark:bg-[#FF5A00] text-white text-sm font-bold hover:opacity-90"
+            >
+              Abrir Login Administrativo
+            </button>
+          </div>
+        )}
       </main>
 
-      {/* Multi-Column Footer with Discreet Icon-Only Admin Access (strictly hidden from logged-in regular users) */}
+      {/* Multi-Column Footer with Right-Side Admin Access Button featuring System Icon */}
       <footer className="border-t border-[#EBEBEB] dark:border-[#242834] bg-[#F7F7F7] dark:bg-[#101217] text-[#475569] dark:text-[#94A3B8] no-print transition-colors duration-150">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-5 text-xs">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pb-5 border-b border-[#DDDDDD] dark:border-[#242834]">
@@ -1411,11 +1136,7 @@ export default function App() {
                   </button>
                 </li>
                 <li className="text-[#717171] dark:text-[#94A3B8]">
-                  {getSiteText(
-                    siteContent,
-                    'footer_payment_note',
-                    'Pagamentos Multicaixa Express (EMIS)'
-                  )}
+                  Pagamentos Multicaixa Express (EMIS)
                 </li>
               </ul>
             </div>
@@ -1427,13 +1148,7 @@ export default function App() {
                 realiza<span className="text-[#0A0A0C] dark:text-[#89CFF0]">.ao</span>
               </span>
               <span aria-hidden="true">·</span>
-              <span>
-                {getSiteText(
-                  siteContent,
-                  'footer_copyright',
-                  '© 2026 realiza.ao Bilheteira Digital'
-                )}
-              </span>
+              <span>© 2026 realiza.ao Bilheteira Digital</span>
               <span aria-hidden="true">·</span>
               <span>Português (AO)</span>
               <span aria-hidden="true">·</span>
@@ -1442,27 +1157,26 @@ export default function App() {
               </span>
             </div>
 
-            {/* Discreet Icon-Only Footer Login Button — Strictly hidden when a regular user is logged in */}
-            {showFooterAdminIcon && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (adminUser && adminToken && hasAdminPanelAccess(adminUser.role)) {
-                    handleNavigate('admin');
-                  } else {
-                    setAdminAuthOpen(true);
-                  }
-                }}
-                aria-label="Acesso reservado"
-                className={`inline-flex items-center justify-center w-9 h-9 rounded-xl border bg-white dark:bg-[#14161C] text-[#64748B] dark:text-[#94A3B8] hover:text-[#FF5A00] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A00] ${
-                  adminUser && adminToken
-                    ? 'border-[#FF5A00] text-[#FF5A00]'
-                    : 'border-[#DCE6EE] dark:border-[#242834] hover:border-[#FF5A00]'
-                }`}
-              >
-                <Lock className="w-4 h-4" />
-              </button>
-            )}
+            {/* Right-Side Admin Access Button — Logo Only */}
+            <button
+              type="button"
+              onClick={() => {
+                if (adminUser && adminToken) {
+                  handleNavigate('admin');
+                } else {
+                  setAdminAuthOpen(true);
+                }
+              }}
+              aria-label="Acesso administrativo realiza.ao"
+              title="realiza.ao"
+              className={`inline-flex items-center justify-center w-10 h-10 rounded-xl border bg-white dark:bg-[#14161C] transition-all duration-150 shrink-0 shadow-xs hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5A00] ${
+                adminUser && adminToken
+                  ? 'border-[#FF5A00] ring-2 ring-[#FF5A00]/25'
+                  : 'border-[#D4E6F1] dark:border-[#2A2E38] hover:border-[#FF5A00] dark:hover:border-[#89CFF0]'
+              }`}
+            >
+              <BrandMark className="w-7 h-7 shrink-0" />
+            </button>
           </div>
         </div>
       </footer>
@@ -1487,7 +1201,6 @@ export default function App() {
         onClose={() => setCheckoutOpen(false)}
         onPaymentConfirmed={handlePaymentConfirmed}
         onGoToTickets={() => openUserTool('tickets')}
-        onInventoryChanged={refreshInventory}
       />
 
       {/* User Login & Registration Modal */}
